@@ -2,7 +2,9 @@
 
 ## Saved choices, Sovereign rivals and scenes — 2026-12-02
 
-Runtime **1.5.0** requires complete saved opening boards for new Sovereign drafts and preserves issued offers during revisions and reconnection. Unchosen classes join the world cast with their offered bodies, motives and rarity. Developments record a concrete new move. The latest saved scene, next decision, changes and milestone can appear in the dashboard. Minor obstacle counts persist across turns. D&D pause blocks ordinary gameplay edits and supported corrections use the existing review flow. A disposable bound-domain playtest covers a rival's independent plan, a closed route and a later action unlocked by the Domain. Hosted release validation is pending.
+Runtime **1.5.0** requires complete saved opening boards for new Sovereign drafts and preserves issued offers during revisions and reconnection. Unchosen classes join the world cast with their offered bodies, motives and rarity. Developments record a concrete new move. The latest saved scene, next decision, changes and milestone can appear in the dashboard. Minor obstacle counts persist across turns. D&D pause blocks ordinary gameplay edits and supported corrections use the existing review flow.
+
+Release `e54cf29` passed 817 tests in candidate CI and the main branch CI passed. The local in-chat browser passed 11 Sovereign and 14 D&D dashboard checks. A scripted bound-Domain playtest covered an independent rival, a failed route that closed after two attempts, and a Domain upgrade that opened a route beyond the starting territory. The hosted dashboard matched the tested bundle byte for byte. The connected plugin returned the current Sovereign creation and world rules. The playtest used a disposable save.
 
 ## Persistent dashboard updates — 2026-12-02
 
