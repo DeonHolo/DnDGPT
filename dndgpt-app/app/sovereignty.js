@@ -40,6 +40,7 @@ function activateGame(id){
   if(changed){campaigns=[];$("session").replaceChildren(element("option","Select a saved game"));$("session").firstElementChild.value="";if(id!=="sovereign-system"&&document.querySelector('#sectionNav [aria-current="page"]')===sovereignNav)selectCompanionPage("character")}
 }
 function clearGameSnapshot(){
+  selectingCampaign=false;
   resetDndLibraryPages();
   resetDashboardSearch();
   if(state)gameSelections[currentGame]=state.id;
@@ -51,12 +52,12 @@ function clearGameSnapshot(){
 }
 async function switchGame(id){
   if(!gameNames[id]||id===currentGame||deleting||deletionStarted||busy)return;
-  gameLocked=true;gameEpoch++;clearTimeout(savingTimer);clearGameSnapshot();activateGame(id);gameSwitching=true;
+  gameLocked=true;gameEpoch++;selectingCampaign=false;clearTimeout(savingTimer);clearGameSnapshot();activateGame(id);gameSwitching=true;
   publishGameContext();
   try{
-    await callTool("render_dashboard",{game_id:id});
+    await callTool("get_dashboard_update",{game_id:id});
     const previous=gameSelections[id];
-    if(previous&&campaigns.some(c=>c.id===previous))await callTool("get_campaign",{campaign_id:previous});
+    if(previous&&campaigns.some(c=>c.id===previous))await callTool("get_dashboard_update",{campaign_id:previous,game_id:id});
     notice(campaigns.length?"Showing "+gameNames[id]+" saves.":"No "+gameNames[id]+" campaigns yet. Start one when ready.");
     publishGameContext();
     return true;

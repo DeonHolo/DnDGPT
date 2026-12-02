@@ -553,7 +553,7 @@ async def proxy(request: Request):
     if not AVAILABLE:
         return JSONResponse({"error": {"code": -32000, "message": "Connection unavailable (test fixture)"}}, status_code=503)
     body = await request.json()
-    if (body.get("method") == "tools/call" and body.get("params", {}).get("name") == "render_dashboard"
+    if (body.get("method") == "tools/call" and body.get("params", {}).get("name") in {"render_dashboard", "get_dashboard_update"}
             and not body["params"].get("arguments", {}).get("campaign_id")
             and body["params"].get("arguments", {}).get("game_id", "age-of-convergence") == "age-of-convergence"):
         body["params"]["arguments"] = {"campaign_id": CAMPAIGN_ID}

@@ -561,6 +561,25 @@ class Engine:
                                  "character_creation": False, "advancement_offers": False,
                                  "model_api_calls": False}}
 
+    def dashboard_update(self, owner, campaign_id=None, game_id=None, known_version=None):
+        """Read a mounted view's save; unchanged polls carry no campaign snapshot."""
+        if known_version is not None and (type(known_version) is not int or known_version < 1):
+            fail(422, "invalid_version", "The known save version must be a positive integer")
+        if campaign_id is None:
+            return self.dashboard(owner, game_id=game_id)
+        from .game_profiles import game_id as saved_game
+        with self.store.transaction() as db:
+            state = self._get(db, owner, campaign_id)
+            selected = saved_game(state)
+            if game_id is not None and selected != game_id:
+                fail(409, "game_mismatch", "This campaign belongs to a different game")
+            unchanged = state["version"] == known_version
+            meta = self.pending_approval(owner, campaign_id, db=db, state=state)
+            if not unchanged:
+                meta["campaign_snapshot"] = public_state(state)
+            return {"game_id": selected, "campaign_id": campaign_id, "version": state["version"],
+                    "unchanged": unchanged, "_meta": meta}
+
     def pending_approval(self, owner, campaign_id, *, db=None, state=None):
         if db is None:
             with self.store.transaction() as session:

@@ -8,7 +8,7 @@ async function until(fn){for(let i=0;i<120;i++){if(fn())return;await wait(100)}t
 async function test(name,fn){try{await fn();results.push({name,passed:true})}catch(e){results.push({name,passed:false,error:e.message})}const li=document.createElement('li');li.className=results.at(-1).passed?'pass':'fail';li.textContent=JSON.stringify(results.at(-1));document.getElementById('results').append(li)}
 document.getElementById('run').onclick=async()=>{
  document.getElementById('run').disabled=true;const w=frame.contentWindow,d=frame.contentDocument;
- await until(()=>d.getElementById('modePicker')&&!d.getElementById('modePicker').hidden&&w.legacyCalls?.includes('render_dashboard'));
+ await until(()=>d.getElementById('modePicker')&&!d.getElementById('modePicker').hidden&&w.legacyCalls?.includes('get_dashboard_update'));
  const before=await(await fetch('/test-state')).json();
  await test('Unspecified launch introduces all three games and ignores stale widget selection',async()=>{
   assert(d.getElementById('gameSelect').value==='','A game was implicitly selected');

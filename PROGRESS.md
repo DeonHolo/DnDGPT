@@ -1,5 +1,9 @@
 # Continuity and recovery release
 
+## Persistent dashboard updates — 2026-12-02
+
+Runtime **1.4.2** adds app-only conditional reads so the open panel refreshes its selected save without a new GM response or dashboard card. Covers missing cross-instance notifications, standard/compatibility hosts, network recovery and campaign-selection races. Verification and Chat/Work research: `docs/DASHBOARD_LIVE_SYNC_2026_12_02.md`. Release verification is in progress.
+
 ## Dashboard initialization repair — 2026-11-06
 
 Repair the live five-second dashboard initialization timeout: negotiate MCP Apps even when ChatGPT also exposes compatibility globals, send readiness before state processing, preserve prompt legacy/late-bridge startup and normalize partial persisted preferences. Test real save notification/refresh updates without remounting. Root cause and verification: `docs/DASHBOARD_HOST_STARTUP_2026_11_06.md`.

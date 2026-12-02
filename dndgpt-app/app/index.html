@@ -273,6 +273,7 @@ function normalizeViewPreferences(value){
 }
 let preferences=normalizeViewPreferences(window.openai?.widgetState?.view_preferences);
 let preferencesLoaded=Boolean(window.openai?.widgetState?.view_preferences), restoring=false, savingTimer, pollingTimer, polling=false, busy=false;
+let selectingCampaign=false, syncFailures=0, nextPollAt=0;
 let lastSelected=window.openai?.widgetState?.campaign_id||null;
 let dismissedProposal=null, lastVerifiedAt=null, syncIssue=false, gearTab="equipment", skillTab="combat", worldTab="world", combatTab="summons";
 let selectedAbilities={}, selectedWorld=null, abilityView="overview", scene="classic", layout="original", ambientMotion=true;
@@ -460,7 +461,7 @@ function restorePreferences(){
 }
 async function callTool(name,args={}){
   const requestEpoch=gameEpoch;
-  const checksState=["get_campaign","render_dashboard","execute_confirmed_action","import_campaign","save_chat_update","add_dnd_characters"].includes(name);
+  const checksState=["get_campaign","get_dashboard_update","render_dashboard","execute_confirmed_action","import_campaign","save_chat_update","add_dnd_characters"].includes(name);
   let result;
   try{
   if(standard&&hostCapabilities.serverTools)result=await rpc("tools/call",{name,arguments:args});
@@ -469,13 +470,14 @@ async function callTool(name,args={}){
   if(result?.isError)throw Object.assign(new Error(result.structuredContent?.message||result.content?.find(c=>c.type==="text")?.text||"Tool failed"),{code:result.structuredContent?.error});
   if(requestEpoch!==gameEpoch)return result;
   receive(result,checksState);
-  if(checksState&&(result.structuredContent?.campaign||Array.isArray(result.structuredContent?.campaigns))){
+  const data=result.structuredContent||{};
+  if(checksState&&(data.campaign||result._meta?.campaign_snapshot||Array.isArray(data.campaigns)||(data.unchanged&&data.campaign_id===state?.id&&data.version===state.version))){
     if(syncIssue)notice("Connection restored. Saved state refreshed.");
     lastVerifiedAt=new Date();syncIssue=false;updateSyncStatus();
   }
   return result;
   }catch(error){
-    if(checksState){syncIssue=true;updateSyncStatus()}
+    if(checksState&&requestEpoch===gameEpoch){syncIssue=true;updateSyncStatus()}
     throw error;
   }
 }
@@ -1016,6 +1018,13 @@ function renderCampaign(next){
   if(changed)lastVerifiedAt=null;
   state=next;lastSelected=next.id;
   publishGameContext();
+  // A chat result can select a newly created save before its list has been fetched.
+  let saved=campaigns.find(c=>c.id===next.id);
+  if(!saved){saved={id:next.id,game_id:next.game_id,name:next.name,version:next.version};campaigns.push(saved)}
+  else Object.assign(saved,{name:next.name,version:next.version});
+  let option=[...$("session").options].find(o=>o.value===next.id);
+  if(!option){option=element("option");option.value=next.id;$("session").append(option)}
+  option.textContent=next.name;
   if(changed)document.dispatchEvent(new CustomEvent("companion:campaign",{detail:{id:next.id}}));
   if(pending&&(pending.proposal.campaign_id!==next.id||pending.proposal.expected_version!==next.version))showApproval(null);
   $("session").value=next.id;
@@ -1214,15 +1223,17 @@ async function confirmDeletion(){
   finally{deleting=false;$("confirmDelete").textContent="Continue cleanup";persistPreferences();updateSyncStatus()}
 }
 async function refresh(){
-  if(polling||deleting||document.visibilityState==="hidden")return;
+  if(polling||deleting||selectingCampaign||gameSwitching||document.visibilityState==="hidden")return;
   polling=true;
   try{
-    if(state)await callTool("get_campaign",{campaign_id:state.id});
+    if(state)await callTool("get_dashboard_update",{campaign_id:state.id,game_id:currentGame,known_version:state.version});
     else{
-      await callTool("render_dashboard",{game_id:currentGame});
-      if(lastSelected&&campaigns.some(c=>c.id===lastSelected))await callTool("get_campaign",{campaign_id:lastSelected});
+      await callTool("get_dashboard_update",{game_id:currentGame});
+      if(lastSelected&&campaigns.some(c=>c.id===lastSelected))await callTool("get_dashboard_update",{campaign_id:lastSelected,game_id:currentGame});
     }
-  }finally{polling=false}
+    syncFailures=0;
+  }catch(error){syncFailures++;throw error}
+  finally{polling=false;nextPollAt=Date.now()+(syncFailures?Math.min(45000,5000*2**Math.min(syncFailures,4)):state?5000:30000)}
 }
 window.addEventListener("message",event=>{
   if(event.source!==window.parent)return;
@@ -1251,7 +1262,13 @@ window.addEventListener("openai:set_globals",event=>{
 });
 $("hideHud").onclick=()=>{if(!currentGame)return;$("hud").hidden=!$("hud").hidden;$("hideHud").textContent=$("hud").hidden?"Show codex":"Hide codex";updateLayoutRail();persistPreferences()};
 $("refresh").onclick=()=>refresh().catch(error=>notice(error.message));
-$("session").onchange=()=>{updateSyncStatus();const id=$("session").value;if(id)callTool("get_campaign",{campaign_id:id}).then(()=>persistPreferences()).catch(error=>notice(error.message))};
+$("session").onchange=async()=>{
+  const id=$("session").value;if(!id)return;
+  const epoch=++gameEpoch;selectingCampaign=true;updateSyncStatus();
+  try{await callTool("get_dashboard_update",{campaign_id:id,game_id:currentGame});persistPreferences()}
+  catch(error){notice(error.message)}
+  finally{if(epoch===gameEpoch){selectingCampaign=false;nextPollAt=0;updateSyncStatus()}}
+};
 $("deleteCampaign").onclick=previewDeletion;
 $("deleteName").oninput=updateSyncStatus;
 $("confirmDelete").onclick=confirmDeletion;
@@ -1280,6 +1297,7 @@ $("confirm").onclick=async()=>{
   finally{busy=false;updateSyncStatus()}
 };
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&(standard||window.openai?.callTool))refresh().catch(error=>notice(error.message))});
+window.addEventListener("focus",()=>{if(standard||window.openai?.callTool)refresh().catch(error=>notice(error.message))});
 document.addEventListener("companion:page",persistPreferences);
 document.addEventListener("toggle",event=>{if(event.target.matches?.("[data-detail]"))persistPreferences()},true);
 new ResizeObserver(()=>{if(standard)notify("ui/notifications/size-changed",{height:document.body.scrollHeight})}).observe(document.body);
@@ -1292,7 +1310,9 @@ let initialConnection;
 function startSavedConnection(){
   if(pollingTimer||(!standard&&!window.openai?.callTool))return initialConnection;
   $("connection").textContent="Connected to saved state.";
-  pollingTimer=setInterval(()=>{if(document.visibilityState==="visible"&&(!lastVerifiedAt||Date.now()-lastVerifiedAt.getTime()>=45000))refresh().catch(error=>notice(error.message))},45000);
+  // Separate side panels may receive no notification for a chat's data-tool result.
+  // UI-only conditional reads keep this instance current without another model turn/card.
+  pollingTimer=setInterval(()=>{if(document.visibilityState==="visible"&&Date.now()>=nextPollAt)refresh().catch(error=>{if(syncFailures===1)notice(error.message)})},1000);
   initialConnection=refresh().catch(error=>notice(error.message));
   return initialConnection;
 }

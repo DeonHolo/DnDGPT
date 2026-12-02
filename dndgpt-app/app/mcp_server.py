@@ -530,6 +530,17 @@ def build_mcp(engine, config, verifier, creation_repository=None):
         """APP ONLY. Store panel/view preferences. Never changes campaign state, rolls, or clocks."""
         return invoke(lambda owner: engine.set_view_preferences(owner, preferences), True)
 
+    @server.tool(annotations=read, meta=metadata(app_only=True))
+    def get_dashboard_update(campaign_id: str | None = None,
+                             game_id: Literal["dnd-2024", "age-of-convergence", "sovereign-system"] | None = None,
+                             known_version: int | None = None) -> CallToolResult:
+        """APP ONLY. Refresh the mounted dashboard without opening a card or asking the model.
+        With a campaign, return its latest version and widget-only snapshot only when changed.
+        Without a campaign, load the selected mode's save list or the neutral mode chooser.
+        Never chooses a save implicitly, mutates gameplay, rolls dice or advances time.
+        """
+        return invoke(lambda owner: engine.dashboard_update(owner, campaign_id, game_id, known_version))
+
     render_meta = metadata()
     render_meta["ui"]["resourceUri"] = resource_uri
     render_meta["openai/outputTemplate"] = legacy_uri
@@ -546,7 +557,8 @@ def build_mcp(engine, config, verifier, creation_repository=None):
         This is the dashboard-opening tool. Other tools update data without opening another component.
         Reuse the mounted dashboard during ongoing play; do not render again each turn.
         Includes core chapters, Gallery and the selected game's panels. Read-only: never starts play.
-        Once visibly mounted, normal saves/data calls update it without routine per-turn renders.
+        The mounted view checks its selected save independently; chat results need not be broadcast
+        to every panel instance. No routine per-turn render or refresh tool call from the GM is needed.
         """
         return invoke(lambda owner: engine.dashboard(owner, campaign_id, game_id))
 
