@@ -45,6 +45,7 @@ function clearGameSnapshot(){
   resetDashboardSearch();
   if(state)gameSelections[currentGame]=state.id;
   state=null;lastSelected=null;lastVerifiedAt=null;syncIssue=false;pending=null;dismissedProposal=null;
+  renderSavedPlay(null);
   galleryReset(null);$("approval").hidden=true;$("resources").replaceChildren();$("hero").textContent="No campaign selected";$("progress").textContent="Select a saved game to continue.";$("location").textContent="";$("xpMeter").value=0;$("stateVersion").textContent="No saved state selected";$("lastEvent").textContent="";
   if(!deletionStarted){deletion=null;if($("deleteDialog").open)$("deleteDialog").close()}
   for(const id of ["character","skills","health","summons","equipment","quests","world","sovereignty"]){$(id).replaceChildren();paragraph($(id),"Select a saved game to view this chapter.","muted");if($(id+"Preview"))$(id+"Preview").textContent="No state selected"}

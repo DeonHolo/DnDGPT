@@ -14,3 +14,13 @@
 #approvalChanges{max-height:420px;overflow:auto}#importReview{padding:14px;border:1px solid var(--gold);border-radius:6px;margin-top:14px}
 .save-tools .muted{font-size:.82rem}.resume-facts{display:grid;gap:12px}.resume-facts p{margin:0}
 @media(max-width:520px){.save-tools{padding:12px}.save-change{padding:10px}.save-change dl{grid-template-columns:1fr;gap:4px}.save-change dd+dt{margin-top:8px}}
+#savedPlay{margin:10px 0 16px;padding:14px 18px;border:1px solid var(--line);border-radius:8px;background:var(--paper);overflow-wrap:break-word}
+#savedPlay h2{font-size:1.1rem;margin:0 0 6px}
+#savedPlay h3,#savedPlay h4{margin:12px 0 6px}
+#savedPlay p{margin:5px 0}
+#savedPlay .saved-next-decision{color:var(--gold)}
+.saved-play-section{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+.saved-offer{margin:8px 0;padding:8px 10px;border:1px solid var(--line);border-radius:6px}
+.saved-offer .play-example{font-style:italic}
+.saved-term{display:inline;font:inherit;line-height:inherit;color:var(--gold);text-decoration:underline dotted;text-underline-offset:.18em}
+.saved-glossary{margin:6px 0}

@@ -216,7 +216,7 @@ def test_laws_page():
 
 @app.post("/test-laws-fixture")
 def laws_fixture():
-    from .test_sovereign_laws import build
+    from .test_sovereign_laws import build, level_quest, offer
     from app.chat_game import ChatGame
     stamp = str(time.time_ns())
     game = ChatGame(INNER.state.engine)
@@ -230,11 +230,37 @@ def laws_fixture():
             {"id": "empty", "name": "An unfinished description"}],
         "abilities": [{"id": "route", "name": "A remembered route", "effect": "Traces the path a reflected traveler took."}],
         "upgrades": [{"id": "porter-glow", "name": "A light for every guest", "rarity": "RARE",
-            "effect": "The porter's inner lantern can guide a lost guest through reflected mist.", "source": "Creation"}]}]
+            "effect": "The porter's inner lantern can guide a lost guest through reflected mist.",
+            "play_example": "Guide the lost courier through the mist when the bridge disappears.",
+            "source": "Creation"}]}]
+    porter_upgrade = changes["sovereignty"]["commanders"][0]["upgrades"][0]
+    changes["sovereignty"]["domain"]["upgrades"].pop(0)
+    board = next(row for row in changes["creation"]["selection_boards"] if row["id"] == "opening-sovereign")
+    board["selected_ids"][0] = porter_upgrade["id"]
+    board["offers"][0] = offer(porter_upgrade["id"], porter_upgrade["name"], summary=porter_upgrade["effect"],
+                              play_example=porter_upgrade["play_example"])
     changes["upsert"]["inventory"] = [{"id": "lantern", "name": "The guest lantern", "rarity": "RARE",
         "holder": "Glass moths", "effect": "Stores a reflection of sunlight for a dark passage."}]
     changes["sovereignty"]["fronts"] = [{"id": "creek", "name": "The broken creek bridge",
         "status": "active", "objective": "Bring the guest safely across the creek"}]
+    milestone = level_quest("browser-refuge")
+    milestone.update(name="Shelter the creek travelers", finish_condition="Guide every stranded traveler into the inn.")
+    changes["upsert"]["quest_log"] = [milestone]
+    changes["creation"]["selection_boards"].append({
+        "id": "later-choices", "kind": "sovereign", "offers": [
+            offer("ferry-" + str(n), "Borrow a ferry window" if n == 0 else "Ferry development " + str(n))
+            for n in range(6)], "selected_ids": [], "complete": False,
+    })
+    changes["continuity"] = {
+        "outcome": "The Glass Moths found travelers on the far shore.",
+        "pending_decision": "Choose how the travelers will reach the inn.",
+        "scene_card": {"title": "The Ferry in the Window",
+                       "paragraphs": ["The Glass Moths, each bright as a coin, settle in the ferry's window."],
+                       "glossary": [{"term": "Glass Moths", "category": "Minions", "rarity": "RARE",
+                                     "description": "The inn's flock signals by turning reflected light."}],
+                       "choices": [{"title": "Talk through the ferry window"}, {"title": "Signal across the creek"}],
+                       "results": ["The flock has eyes on the far shore."]},
+    }
     return game.update(OWNER, draft["id"], "laws-browser-start-" + stamp, 1, "Accept the reflection creature", changes, True)
 
 

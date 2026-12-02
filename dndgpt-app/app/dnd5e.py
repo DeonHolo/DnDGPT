@@ -323,8 +323,7 @@ class DndGame:
             return result
 
     def update(self, owner, campaign_id, action_id, expected_version, summary, changes, begin_adventure=False, *, _db=None, _state=None):
-        from .chat_game import bounded_json, merge_world, snapshot, text
-        from .library import Library
+        from .chat_game import bounded_json, snapshot, text
         identifier(action_id, "action_id")
         integer(expected_version, "expected version", 1)
         text(summary, "summary", 2000)
@@ -333,10 +332,6 @@ class DndGame:
         bounded_json(changes)
         if len(canonical(changes).encode()) > 250000:
             fail(422, "invalid_dnd_update", "A change batch exceeds 250000 bytes")
-        allowed = {"party", "party_upsert", "party_remove", "hero_id", "party_mode", "name", "current_location", "opening_preview", "notes",
-                   "world", "continuity", "adventure", "upsert", "remove", "replace", "fictional_time_seconds", "campaign_preferences", "begin_adventure"}
-        if changes.keys() - allowed:
-            fail(422, "protected_field", "Use D&D party sheets and campaign progress fields; game identity is fixed")
         if "begin_adventure" in changes:
             if type(changes["begin_adventure"]) is not bool:
                 fail(422, "invalid_dnd_update", "begin_adventure must be boolean")
@@ -353,118 +348,9 @@ class DndGame:
                 return json.loads(prior["result"])
             if state["version"] != expected_version:
                 fail(409, "version_conflict", f"Current version is {state['version']}; read before saving again")
-            projected = copy.deepcopy(state)
-            if "party" in changes and ({"party_upsert", "party_remove"} & changes.keys()):
-                fail(422, "invalid_dnd_update", "Replace the party or edit named members in one save")
-            party = changes.get("party", projected["party"])
-            if type(party) is not list or len(party) > 8:
-                fail(422, "invalid_dnd_update", "A party contains at most eight character sheets")
-            by_id = {s["id"]: copy.deepcopy(s) for s in party if type(s) is dict and "id" in s}
-            if len(by_id) != len(party):
-                fail(422, "invalid_dnd_update", "Each party member needs a distinct character ID")
-            if type(changes.get("party_upsert", [])) is not list or type(changes.get("party_remove", [])) is not list:
-                fail(422, "invalid_dnd_update", "Party edits must be lists")
-            for patch in changes.get("party_upsert", []):
-                if type(patch) is not dict or type(patch.get("id")) is not str:
-                    fail(422, "invalid_dnd_update", "A party patch needs its character ID")
-                by_id[patch["id"]] = merge_world(by_id.get(patch["id"], {}), patch)
-            for key in changes.get("party_remove", []):
-                if type(key) is not str:
-                    fail(422, "invalid_dnd_update", "Remove party members by their character IDs")
-                by_id.pop(key, None)
-            if len(by_id) > 8:
-                fail(422, "invalid_dnd_update", "A party contains at most eight character sheets")
-            if not by_id and state["phase"] == "adventure":
-                fail(422, "invalid_dnd_update", "Keep the adventuring party's character records, including downed members")
-            projected["party"] = [normalize_sheet(sheet) for sheet in by_id.values()]
-            projected["hero_id"] = changes.get("hero_id", projected.get("hero_id")) or next(iter(by_id), None)
-            if projected["hero_id"] is not None and type(projected["hero_id"]) is not str:
-                fail(422, "invalid_dnd_update", "Choose the hero by character ID")
-            if projected["party"] and projected["hero_id"] not in by_id:
-                fail(422, "invalid_dnd_update", "The lead character must be in the party")
-            projected["party_mode"] = changes.get("party_mode", projected["party_mode"])
-            if projected["party_mode"] not in {"solo", "party"}:
-                fail(422, "invalid_dnd_update", "Choose Solo or Party")
-            if projected["party_mode"] == "solo" and len(projected["party"]) > 1:
-                fail(422, "invalid_dnd_update", "Solo uses one character; choose Party for companions")
-            for key in ("name", "current_location", "opening_preview", "notes"):
-                if key in changes:
-                    projected[key] = words(changes[key], key)
-            for key in ("world", "continuity", "campaign_preferences"):
-                if key in changes:
-                    if type(changes[key]) is not dict:
-                        fail(422, "invalid_dnd_update", f"{key} must be an object")
-                    projected[key] = merge_world(projected.get(key, {}), changes[key])
-            if "continuity" in changes:
-                from .continuity import validate_continuity
-                validate_continuity(projected["continuity"])
-            if "campaign_preferences" in changes:
-                from .campaign_focus import validate_preferences
-                validate_preferences(projected["campaign_preferences"])
-            if "adventure" in changes:
-                ref = changes["adventure"]
-                if type(ref) is not dict or ref.keys() - {"id", "version", "current_section", "visited", "completed", "public_notes", "status", "title", "setting"}:
-                    fail(422, "invalid_adventure_progress", "Save the adventure reference and public progress, keeping GM text in Library")
-                old_ref = projected["adventure"] if ref.get("id", projected["adventure"].get("id")) == projected["adventure"].get("id") else {}
-                ref = merge_world(old_ref, ref)
-                from .adventure_library import adventure_entry
-                entry = adventure_entry(Library(self.engine), db, owner, ref.get("id"), ref.get("version"))
-                if entry["kind"] != "adventure":
-                    fail(422, "adventure_required", "Select an adventure from your private library")
-                ref.update(version=entry["version"], title=entry["content"]["title"], setting=entry["content"]["setting"])
-                section_ids = {s["id"] for s in entry["content"]["sections"]}
-                if ref.get("current_section") and ref["current_section"] not in section_ids:
-                    fail(422, "invalid_adventure_progress", "Choose an existing adventure section")
-                for key in ("visited", "completed"):
-                    if type(ref.get(key, [])) is not list or any(x not in section_ids for x in ref.get(key, [])):
-                        fail(422, "invalid_adventure_progress", "Track progress using existing section IDs")
-                projected["adventure"] = ref
-            groups = {"quest_log", "world_log", "enemies", "summons", "conditions"}
-            if set(changes.get("replace", {})) & (set(changes.get("upsert", {})) | set(changes.get("remove", {}))):
-                fail(422, "invalid_dnd_update", "Replace a collection or edit its individual entries")
-            for op in ("replace", "upsert", "remove"):
-                batch = changes.get(op, {})
-                if type(batch) is not dict or batch.keys() - groups:
-                    fail(422, "invalid_dnd_update", "Store character features, equipment and spells in their sheet; campaign collections are quests, logs and encounters")
-                for group, rows in batch.items():
-                    if type(rows) is not list:
-                        fail(422, "invalid_dnd_update", "Collection changes must be lists")
-                    data = {} if op == "replace" else {r["id"]: r for r in projected[group]}
-                    seen = set()
-                    for row in rows:
-                        key = row if op == "remove" else row.get("id") if type(row) is dict else None
-                        if type(key) is not str or not key or key in seen:
-                            fail(422, "invalid_dnd_update", "Use distinct stable record IDs")
-                        seen.add(key)
-                        if op == "remove":
-                            data.pop(key, None)
-                        else:
-                            data[key] = {**data.get(key, {}), **copy.deepcopy(row)}
-                    projected[group] = list(data.values())
-            time = changes.get("fictional_time_seconds", state["fictional_time_seconds"])
-            integer(time, "fictional time", 0, 10**12)
-            if time < state["fictional_time_seconds"] or state["phase"] != "adventure" and time != 0:
-                fail(422, "invalid_dnd_time", "Continue time from the saved scene after the adventure starts")
-            if state["paused"] and state["phase"] == "adventure" and time != state["fictional_time_seconds"]:
-                fail(423, "paused", "Resume the paused campaign before advancing fictional time")
-            projected["fictional_time_seconds"] = time
-            if begin_adventure:
-                if state["phase"] == "adventure":
-                    fail(409, "wrong_phase", "This adventure has already started")
-                if not projected["party"] or not projected["opening_preview"].strip() or not projected["adventure"]:
-                    fail(422, "incomplete_dnd_start", "Save the party, adventure reference and opening scene together before starting")
-                if any(not s["story_summary"].strip() or not s["inventory"] for s in projected["party"]):
-                    fail(422, "incomplete_dnd_start", "Complete each character's story and starting equipment")
-                from .adventure_library import adventure_entry
-                adventure = adventure_entry(Library(self.engine), db, owner, projected["adventure"]["id"], projected["adventure"]["version"])["content"]
-                start, end = adventure.get("starting_level", 1), adventure.get("ending_level", 20)
-                if any(not start <= s["level"] <= end for s in projected["party"]):
-                    fail(422, "adventure_level_mismatch", f"This adventure supports character levels {start}–{end}; choose an appropriate sheet or revise the adventure")
-                projected.update(phase="adventure", paused=False)
-            if projected["party"]:
-                projected["character"] = character_summary(next(s for s in projected["party"] if s["id"] == projected["hero_id"]))
-            if len(canonical(projected).encode()) > 2000000:
-                fail(422, "invalid_dnd_update", "Saved campaign exceeds 2000000 bytes")
+            if state["paused"] and state["phase"] == "adventure" and (begin_adventure or set(changes) != {"campaign_preferences"}):
+                fail(423, "paused", "Resume explicitly or review a correction while paused")
+            projected = project_update(self.engine, db, owner, state, changes, begin_adventure)
             projected["version"] += 1
             event = self.engine._append(db, projected, {"kind": "chat_update", "action_id": action_id, "summary": summary})
             records.update(db, "campaigns_v1", {"id": campaign_id, "owner": owner}, {"version": projected["version"], "data": canonical(projected)})
@@ -472,3 +358,131 @@ class DndGame:
             result = {"campaign": public_state(projected), "event": safe_event(event)}
             records.insert(db, "chat_updates_v1", {"campaign_id": campaign_id, "action_id": action_id, "request": request, "result": canonical(result)})
             return result
+
+
+def project_update(engine, db, owner, state, changes, begin_adventure=False, *, correction=False):
+    """Validate a D&D sheet/scene patch without committing a turn."""
+    from .adventure_library import adventure_entry
+    from .chat_game import bounded_json, merge_world
+    from .library import Library
+
+    if type(changes) is not dict:
+        fail(422, "invalid_dnd_update", "Supply a change object")
+    bounded_json(changes)
+    if len(canonical(changes).encode()) > 250000:
+        fail(422, "invalid_dnd_update", "A change batch exceeds 250000 bytes")
+    allowed = {"party", "party_upsert", "party_remove", "hero_id", "party_mode", "name", "current_location", "opening_preview", "notes",
+               "world", "continuity", "adventure", "upsert", "remove", "replace", "fictional_time_seconds", "campaign_preferences", "begin_adventure"}
+    if changes.keys() - allowed:
+        fail(422, "protected_field", "Use D&D party sheets and campaign progress fields; game identity is fixed")
+    if correction and "begin_adventure" in changes:
+        fail(422, "protected_field", "A correction cannot start an adventure")
+    projected = copy.deepcopy(state)
+    if "party" in changes and ({"party_upsert", "party_remove"} & changes.keys()):
+        fail(422, "invalid_dnd_update", "Replace the party or edit named members in one save")
+    party = changes.get("party", projected["party"])
+    if type(party) is not list or len(party) > 8:
+        fail(422, "invalid_dnd_update", "A party contains at most eight character sheets")
+    by_id = {s["id"]: copy.deepcopy(s) for s in party if type(s) is dict and "id" in s}
+    if len(by_id) != len(party):
+        fail(422, "invalid_dnd_update", "Each party member needs a distinct character ID")
+    if type(changes.get("party_upsert", [])) is not list or type(changes.get("party_remove", [])) is not list:
+        fail(422, "invalid_dnd_update", "Party edits must be lists")
+    for patch in changes.get("party_upsert", []):
+        if type(patch) is not dict or type(patch.get("id")) is not str:
+            fail(422, "invalid_dnd_update", "A party patch needs its character ID")
+        by_id[patch["id"]] = merge_world(by_id.get(patch["id"], {}), patch)
+    for key in changes.get("party_remove", []):
+        if type(key) is not str:
+            fail(422, "invalid_dnd_update", "Remove party members by their character IDs")
+        by_id.pop(key, None)
+    if len(by_id) > 8:
+        fail(422, "invalid_dnd_update", "A party contains at most eight character sheets")
+    if not by_id and state["phase"] == "adventure":
+        fail(422, "invalid_dnd_update", "Keep the adventuring party's character records, including downed members")
+    projected["party"] = [normalize_sheet(sheet) for sheet in by_id.values()]
+    projected["hero_id"] = changes.get("hero_id", projected.get("hero_id")) or next(iter(by_id), None)
+    if projected["hero_id"] is not None and type(projected["hero_id"]) is not str:
+        fail(422, "invalid_dnd_update", "Choose the hero by character ID")
+    if projected["party"] and projected["hero_id"] not in by_id:
+        fail(422, "invalid_dnd_update", "The lead character must be in the party")
+    projected["party_mode"] = changes.get("party_mode", projected["party_mode"])
+    if projected["party_mode"] not in {"solo", "party"}:
+        fail(422, "invalid_dnd_update", "Choose Solo or Party")
+    if projected["party_mode"] == "solo" and len(projected["party"]) > 1:
+        fail(422, "invalid_dnd_update", "Solo uses one character; choose Party for companions")
+    for key in ("name", "current_location", "opening_preview", "notes"):
+        if key in changes:
+            projected[key] = words(changes[key], key)
+    for key in ("world", "campaign_preferences"):
+        if key in changes:
+            if type(changes[key]) is not dict:
+                fail(422, "invalid_dnd_update", f"{key} must be an object")
+            projected[key] = merge_world(projected.get(key, {}), changes[key])
+    if "continuity" in changes:
+        from .continuity import merge_continuity
+        projected["continuity"] = merge_continuity(state.get("continuity", {}), changes["continuity"], correction=correction)
+    if "campaign_preferences" in changes:
+        from .campaign_focus import validate_preferences
+        validate_preferences(projected["campaign_preferences"])
+    if "adventure" in changes:
+        ref = changes["adventure"]
+        if type(ref) is not dict or ref.keys() - {"id", "version", "current_section", "visited", "completed", "public_notes", "status", "title", "setting"}:
+            fail(422, "invalid_adventure_progress", "Save the adventure reference and public progress, keeping GM text in Library")
+        old_ref = projected["adventure"] if ref.get("id", projected["adventure"].get("id")) == projected["adventure"].get("id") else {}
+        ref = merge_world(old_ref, ref)
+        entry = adventure_entry(Library(engine), db, owner, ref.get("id"), ref.get("version"))
+        if entry["kind"] != "adventure":
+            fail(422, "adventure_required", "Select an adventure from your private library")
+        ref.update(version=entry["version"], title=entry["content"]["title"], setting=entry["content"]["setting"])
+        section_ids = {s["id"] for s in entry["content"]["sections"]}
+        if ref.get("current_section") and ref["current_section"] not in section_ids:
+            fail(422, "invalid_adventure_progress", "Choose an existing adventure section")
+        for key in ("visited", "completed"):
+            if type(ref.get(key, [])) is not list or any(x not in section_ids for x in ref.get(key, [])):
+                fail(422, "invalid_adventure_progress", "Track progress using existing section IDs")
+        projected["adventure"] = ref
+    groups = {"quest_log", "world_log", "enemies", "summons", "conditions"}
+    if set(changes.get("replace", {})) & (set(changes.get("upsert", {})) | set(changes.get("remove", {}))):
+        fail(422, "invalid_dnd_update", "Replace a collection or edit its individual entries")
+    for op in ("replace", "upsert", "remove"):
+        batch = changes.get(op, {})
+        if type(batch) is not dict or batch.keys() - groups:
+            fail(422, "invalid_dnd_update", "Store character features, equipment and spells in their sheet; campaign collections are quests, logs and encounters")
+        for group, rows in batch.items():
+            if type(rows) is not list:
+                fail(422, "invalid_dnd_update", "Collection changes must be lists")
+            data = {} if op == "replace" else {r["id"]: r for r in projected[group]}
+            seen = set()
+            for row in rows:
+                key = row if op == "remove" else row.get("id") if type(row) is dict else None
+                if type(key) is not str or not key or key in seen:
+                    fail(422, "invalid_dnd_update", "Use distinct stable record IDs")
+                seen.add(key)
+                if op == "remove":
+                    data.pop(key, None)
+                else:
+                    data[key] = {**data.get(key, {}), **copy.deepcopy(row)}
+            projected[group] = list(data.values())
+    time = changes.get("fictional_time_seconds", state["fictional_time_seconds"])
+    integer(time, "fictional time", 0, 10**12)
+    if (not correction and time < state["fictional_time_seconds"]) or (state["phase"] != "adventure" and time != 0):
+        fail(422, "invalid_dnd_time", "Continue time from the saved scene after the adventure starts")
+    projected["fictional_time_seconds"] = time
+    if begin_adventure:
+        if state["phase"] == "adventure":
+            fail(409, "wrong_phase", "This adventure has already started")
+        if not projected["party"] or not projected["opening_preview"].strip() or not projected["adventure"]:
+            fail(422, "incomplete_dnd_start", "Save the party, adventure reference and opening scene together before starting")
+        if any(not s["story_summary"].strip() or not s["inventory"] for s in projected["party"]):
+            fail(422, "incomplete_dnd_start", "Complete each character's story and starting equipment")
+        adventure = adventure_entry(Library(engine), db, owner, projected["adventure"]["id"], projected["adventure"]["version"])["content"]
+        start, end = adventure.get("starting_level", 1), adventure.get("ending_level", 20)
+        if any(not start <= s["level"] <= end for s in projected["party"]):
+            fail(422, "adventure_level_mismatch", f"This adventure supports character levels {start}–{end}; choose an appropriate sheet or revise the adventure")
+        projected.update(phase="adventure", paused=False)
+    if projected["party"]:
+        projected["character"] = character_summary(next(s for s in projected["party"] if s["id"] == projected["hero_id"]))
+    if len(canonical(projected).encode()) > 2000000:
+        fail(422, "invalid_dnd_update", "Saved campaign exceeds 2000000 bytes")
+    return projected

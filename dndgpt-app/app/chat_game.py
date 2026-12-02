@@ -164,9 +164,11 @@ def apply_changes(state, changes, *, correction=False, completing=False, event_r
             if (key in {"world", "sovereignty"} or key == "creation" and
                     state.get("game_id") == "sovereign-system") and not correction:
                 projected[key] = merge_world(projected.get(key, {}), changes[key])
+            elif key == "continuity":
+                from .continuity import merge_continuity
+                projected[key] = merge_continuity(state.get(key, {}), changes[key], correction=correction)
             else:
-                projected[key] = ({**projected.get(key, {}), **copy.deepcopy(changes[key])}
-                                  if key == "continuity" else copy.deepcopy(changes[key]))
+                projected[key] = copy.deepcopy(changes[key])
     for key, value in changes.get("character", {}).items():
         if key == "attributes":
             attributes = projected["character"][key]
@@ -190,6 +192,14 @@ def apply_changes(state, changes, *, correction=False, completing=False, event_r
     for group, ids in changes.get("remove", {}).items():
         projected[group] = [row for row in projected[group] if row["id"] not in ids]
     laws = uses_sovereign_laws(state)
+    if laws and "creation" in changes:
+        from .sovereign_laws import SAVED_BOARD_SETUP, merge_selection_boards
+        old_creation = state["creation"]
+        if projected["creation"].get("setup_version") != old_creation.get("setup_version"):
+            fail(422, "protected_field", "Keep the campaign's recorded creation format")
+        if old_creation.get("setup_version", 1) >= SAVED_BOARD_SETUP and "selection_boards" in changes["creation"]:
+            projected["creation"]["selection_boards"] = merge_selection_boards(
+                old_creation.get("selection_boards", []), changes["creation"]["selection_boards"])
     if not laws:
         from .sovereign_play import apply_play
         apply_play(state, projected, changes, correction)
@@ -313,6 +323,10 @@ def apply_lifecycle(state, kind, payload):
             fail(409, "opening_required", "Confirm the character and prepare an opening preview first")
         if state["level_up_freeze"]:
             fail(423, "advancement_frozen", "Resolve advancement before starting the adventure")
+        if uses_sovereign_laws(state):
+            from .sovereign_laws import SAVED_BOARD_SETUP
+            if state["creation"].get("setup_version", 1) >= SAVED_BOARD_SETUP:
+                fail(422, "use_direct_start", "Save the accepted Sovereign build and begin the adventure in the same chat update")
         state["phase"], state["paused"] = "adventure", False
     elif kind == "correct_chat_state":
         text(payload.get("reason"), "reason", 2000)
@@ -396,14 +410,14 @@ class ChatGame:
             from .campaign_focus import DEFAULTS
             state["campaign_preferences"] = dict(DEFAULTS)
             if laws:
-                from .sovereign_laws import initial, SELECTIONS
+                from .sovereign_laws import initial, SELECTIONS, SAVED_BOARD_SETUP
                 state["rules_profile"] = SOVEREIGN_LAWS
                 state["character"] = {key: character[key] for key in ("name", "class_name", "rarity")}
                 state["character"]["attributes"] = {"LCK": 9}
                 state["character"]["level"] = 1
                 state["sovereignty"] = initial()
                 state["creation"]["selection_policy"] = dict(SELECTIONS)
-                state["creation"]["setup_version"] = 3
+                state["creation"]["setup_version"] = SAVED_BOARD_SETUP
             elif game_id == SOVEREIGN:
                 from .sovereign_play import GROWTH
                 state["creation"]["sovereign_ruleset"] = embodied_profile

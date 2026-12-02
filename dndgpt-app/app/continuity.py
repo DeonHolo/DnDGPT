@@ -4,20 +4,91 @@ import copy
 TEXT_LIMITS = {"scene": 600, "last_player_intent": 600, "last_action": 600,
                "outcome": 600, "pending_decision": 600, "transition": 600}
 LIST_FIELDS = {"unresolved_threads", "npc_commitments"}
+STRUCTURED_FIELDS = {"scene_card", "obstacles", "developments"}
+
+
+def _visible_text(value, limit):
+    return type(value) is str and bool(value.strip()) and len(value) <= limit
+
+
+def _cards(rows, maximum, required, optional=None):
+    optional = optional or {}
+    return (type(rows) is list and len(rows) <= maximum and all(
+        type(row) is dict and required.keys() <= row.keys() <= required.keys() | optional.keys()
+        and all(_visible_text(item, {**required, **optional}[field]) for field, item in row.items())
+        for row in rows))
+
+
+def valid_scene_card(card):
+    if card is None:
+        return True
+    if type(card) is not dict or not {"title", "paragraphs"} <= card.keys() <= {
+            "title", "paragraphs", "glossary", "choices", "results"}:
+        return False
+    prose = card["paragraphs"]
+    glossary = card.get("glossary", [])
+    return (
+        _visible_text(card["title"], 120)
+        and type(prose) is list and 1 <= len(prose) <= 12
+        and all(_visible_text(paragraph, 1400) for paragraph in prose)
+        and _cards(glossary, 12, {"term": 100, "description": 380}, {"category": 50, "rarity": 16})
+        and len({term["term"].casefold() for term in glossary}) == len(glossary)
+        and _cards(card.get("choices", []), 5, {"title": 110}, {"description": 250})
+        and type(card.get("results", [])) is list and len(card.get("results", [])) <= 6
+        and all(_visible_text(result, 180) for result in card.get("results", [])))
+
+
+def valid_obstacles(obstacles):
+    return (type(obstacles) is dict and len(obstacles) <= 80 and all(
+        _visible_text(key, 100) and type(row) is dict and row.keys() == {"name", "attempts", "status"}
+        and _visible_text(row["name"], 120) and type(row["attempts"]) is int and 0 <= row["attempts"] <= 2
+        and row["status"] in ("open", "resolved", "redirected")
+        and (row["attempts"] < 2 or row["status"] != "open")
+        for key, row in obstacles.items()))
 
 
 def validate_continuity(value):
     from .engine import fail
-    if type(value) is not dict or value.keys() - (TEXT_LIMITS.keys() | LIST_FIELDS):
+    if type(value) is not dict or value.keys() - (TEXT_LIMITS.keys() | LIST_FIELDS | STRUCTURED_FIELDS):
         fail(422, "invalid_continuity", "Unknown continuity field")
     for key, content in value.items():
         if key in TEXT_LIMITS:
             valid = type(content) is str and len(content) <= TEXT_LIMITS[key]
-        else:
+        elif key in LIST_FIELDS:
             valid = (type(content) is list and len(content) <= 8 and
                      all(type(item) is str and len(item) <= 240 for item in content))
+        elif key == "scene_card":
+            valid = valid_scene_card(content)
+        elif key == "obstacles":
+            if not valid_obstacles(content):
+                fail(422, "invalid_obstacle", "The second attempt must resolve the minor obstacle or open a different route")
+            continue
+        else:
+            valid = _cards(content, 4, {"title": 110, "situation": 280}, {"next_sign": 180})
         if not valid:
-            fail(422, "invalid_continuity", "Continuity needs short text and at most eight short entries per list")
+            fail(422, "invalid_continuity", "Use the documented scene, choices, glossary and short continuity fields")
+
+
+def merge_continuity(previous, patch, *, correction=False):
+    from .engine import fail
+    validate_continuity(patch)
+    result = {**previous, **copy.deepcopy(patch)}
+    if "obstacles" in patch and not correction:
+        obstacles = dict(previous.get("obstacles", {}))
+        for key, row in patch["obstacles"].items():
+            old = obstacles.get(key)
+            if old and (row["attempts"] < old["attempts"] or (old["status"] != "open" and row != old)):
+                fail(422, "obstacle_already_resolved", "Keep the saved attempt count and outcome for this minor obstacle")
+            obstacles[key] = copy.deepcopy(row)
+        # Keep recent closed records. Open obstacles must be resolved or redirected before pruning.
+        while len(obstacles) > 80:
+            retired = next((key for key, row in obstacles.items()
+                            if row["status"] != "open" and key not in patch["obstacles"]), None)
+            if retired is None:
+                fail(422, "invalid_obstacle", "Close old minor obstacles before adding more")
+            del obstacles[retired]
+        result["obstacles"] = obstacles
+    return result
 
 
 def short(value, limit=240):
@@ -69,6 +140,8 @@ def model_view(state, view="full"):
     result = copy.deepcopy(state)
     if view == "turn":
         omitted = {}
+        if result.get("continuity", {}).pop("scene_card", None):
+            omitted["scene_card"] = "Latest readable scene remains in the dashboard and full save"
         for key, keep in (("world_log", 3), ("generation_ledger", 3)):
             rows = result.get(key, [])
             if len(rows) > keep:

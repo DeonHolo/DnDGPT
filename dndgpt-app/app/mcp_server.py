@@ -220,7 +220,18 @@ def build_mcp(engine, config, verifier, creation_repository=None):
         Record creation.origins and creation.titles as the selected identity records with real effects
         and earned upgrades. Singular origin/title records remain readable for older saves.
         Creation.selection_policy carries offer preferences, not spendable credits.
-        Record selection_boards with kind, offers, selected_ids and complete. Issued counts stay fixed.
+        For setup_version=4 save every board when issued. Update it by ID; omitted boards stay saved.
+        Opening IDs/kinds: opening-class/class, opening-core/personal, opening-sovereign/sovereign,
+        opening-origin/origin, opening-title/title. Keep issued names, rarity and examples; use
+        IDs only in saves. Offers have id/name/rarity/summary/play_example. Class offers also name
+        embodiment=mobile|bound|distributed, form, domain and drive. Use diverse forms and motives.
+        If the player specifically requests one body mode, set creation.class_embodiment before issuing.
+        Close boards with selected_ids and complete=true; use the selected names, IDs and rarity on
+        the actual upgrades/identities. An explicitly deferred Title closes with no picks and
+        creation.title_declined=true. On resume, show the recorded board rather than rerolling.
+        sovereign_world_cast lists unselected classes after start, with stable sovereign:<offer-id>
+        identities. Introduce a few through setting-driven actions, reveal them when known, and use
+        those IDs in life_updates. Their interests can align, conflict, or stay independent.
         Laws live in abilities, with rarity, simple, flavor_text, mechanics_display and upgrades.
         Sovereignty holds the Domain and actual allies with their capabilities, orders and conditions.
         Quest system_reward.development={scope,summary,picks:2} supports personal/origin/title/domain/general/forces.
@@ -229,6 +240,8 @@ def build_mcp(engine, config, verifier, creation_repository=None):
         choices every fourth level. class_ascension=true grants the next Class tier and 2 refinements.
         Keep promised terms fixed. The server applies level/grade; do not also edit those character fields.
         Children use award_kind=core/major/ascension for personal rewards, on actual owners.
+        Set play_example to an action this upgrade newly permits. Apply its real effect on the owner
+        so future GM suggestions can use it. Expanded options and rule changes scale with rarity.
         Use maneuver dice and one batched save. The following numerical progression fields apply
         only to archived Sovereign profiles, which read sovereign-progression/sovereign-warfare.
         Archived Sovereign saves merge sovereignty and accept sovereign_awards, sovereign_development,
@@ -271,6 +284,17 @@ def build_mcp(engine, config, verifier, creation_repository=None):
         continuity merges short scene/last_player_intent/last_action/outcome/pending_decision/transition
         text (600 characters each) and unresolved_threads/npc_commitments (at most 8 strings of 240).
         Update it in this SAME save after a meaningful change; never invent a thought or future outcome.
+        Also on scene replies, continuity.scene_card={title,paragraphs:[text],glossary:[{term,
+        description,category?,rarity?}],choices:[{title,description?}],results:[text]} is a plain-text
+        player-visible copy for the dashboard. Keep 1–12 short paragraphs, up to 12 known terms,
+        five choices and six results. Use actual choice counts in saved boards, not in scene choices.
+        Omit the card on bookkeeping-only saves. Keep continuity.outcome and pending_decision
+        current; use results to show what changed, especially gear/companion effects actually used.
+        For minor obstacles update continuity.obstacles={stable_id:{name,attempts,status}} in the
+        same turn. After the second committed approach status is resolved or redirected; keep the
+        ID through renamed descriptions. Use public continuity.developments=[{title,situation,
+        next_sign?}] for up to four ongoing changes. Advance the world through causes even on
+        a no-event roll. None of these fields needs an extra tool call.
         life_updates optionally saves actors/places, evidence-backed events and player-authorized pacing
         in this same call. Read living-campaigns before first use; no per-turn review/read is required.
         campaign_preferences merges focus=mixed|hunt-explore|conquest and

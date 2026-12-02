@@ -78,8 +78,9 @@ def public_state(state):
         from .dnd5e import public_dnd_state
         public_dnd_state(result)
     elif uses_sovereign_laws(state):
-        from .sovereign_laws import kit_check
+        from .sovereign_laws import kit_check, world_cast
         result["rules_check"] = kit_check(state)
+        result["sovereign_world_cast"] = world_cast(state)
     elif state.get("mode") == "chat":
         from .standard_rules import class_kit_check, uses_standard_rules
         result["rules_check"] = {"current_profile": uses_standard_rules(state), **class_kit_check(state)}
@@ -338,8 +339,15 @@ class Engine:
         event.update(receipt)
         return event
 
-    def _apply(self, state, kind, payload, *, preview=False):
+    def _apply(self, state, kind, payload, *, preview=False, db=None, owner=None):
         from .chat_game import CHAT_OPERATIONS, apply_lifecycle
+        if state.get("game_id") == "dnd-2024" and kind == "correct_chat_state":
+            from .dnd5e import project_update, words
+            reason = words(payload.get("reason"), "correction reason", 2000)
+            if not reason.strip():
+                fail(422, "invalid_dnd_update", "A correction needs a reason")
+            state.update(project_update(self, db, owner, state, payload.get("changes"), correction=True))
+            return {"kind": kind, "reason": reason}
         if state.get("mode") == "chat" or kind in CHAT_OPERATIONS:
             return apply_lifecycle(state, kind, payload)
         ch = state["character"]
@@ -464,7 +472,7 @@ class Engine:
             if state["version"] != expected_version:
                 fail(409, "version_conflict", f"Current version is {state['version']}")
             projected = copy.deepcopy(state)
-            effect_preview = self._apply(projected, kind, payload, preview=True)
+            effect_preview = self._apply(projected, kind, payload, preview=True, db=db, owner=owner)
             proposal_id = "proposal-" + uuid.uuid4().hex
             preview = {"id": proposal_id, "campaign_id": campaign_id, "kind": kind,
                        "action_id": action_id, "expected_version": expected_version,
@@ -502,7 +510,7 @@ class Engine:
             request = json.loads(proposal["request"])
             if state["version"] != request["expected_version"]:
                 fail(409, "version_conflict", f"Current version is {state['version']}; review again")
-            event = self._apply(state, request["kind"], request["payload"])
+            event = self._apply(state, request["kind"], request["payload"], db=db, owner=owner)
             state["version"] += 1
             event = self._append(db, state, {**event, "action_id": request["action_id"]})
             records.update(db, "campaigns_v1", {"id": state["id"], "owner": owner},

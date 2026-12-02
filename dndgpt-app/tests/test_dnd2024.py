@@ -67,6 +67,28 @@ def test_complete_party_draft_start_and_one_batched_turn(engine):
     assert "PRIVATE_TEST_SECRET" in read_section(Library(engine), "owner-a", pack["id"], "arrival")["section"]["content"]
 
 
+def test_paused_dnd_blocks_normal_changes_but_allows_reviewed_correction(engine):
+    from .conftest import commit
+    game, draft, _, changes = prepared(engine)
+    current = game.update("owner-a", draft["id"], "pause-test-start", 1, "Begin", changes, True)["campaign"]
+    paused = commit(engine, current, "pause")["campaign"]
+    patch = {"party_upsert": [{"id": "test-mira", "hp": 8}], "current_location": "The shrine"}
+    with pytest.raises(EngineError) as error:
+        game.update("owner-a", paused["id"], "paused-turn", paused["version"], "Move and take damage", patch)
+    assert error.value.code == "paused"
+    assert engine.get_campaign("owner-a", paused["id"]) == paused
+    corrected = commit(engine, paused, "correct_chat_state", {"changes": patch, "reason": "Restore the last accepted outcome"})["campaign"]
+    assert corrected["paused"] and corrected["fictional_time_seconds"] == paused["fictional_time_seconds"]
+    assert corrected["party"][0]["hp"] == corrected["character"]["hp"] == 8
+    assert corrected["current_location"] == "The shrine"
+    chosen = game.update("owner-a", paused["id"], "paused-preferences", corrected["version"],
+                         "Change campaign preference", {"campaign_preferences": {"dialogue": "minimal"}})["campaign"]
+    assert chosen["paused"] and chosen["party"] == corrected["party"]
+    resumed = commit(engine, chosen, "resume")["campaign"]
+    active = game.update("owner-a", paused["id"], "resumed-turn", resumed["version"], "Continue", patch)["campaign"]
+    assert active["phase"] == "adventure" and not active["paused"]
+
+
 def test_library_is_owned_versioned_idempotent_and_campaign_copies_do_not_sync(engine):
     library = Library(engine)
     original = sheet(); original.pop("id")

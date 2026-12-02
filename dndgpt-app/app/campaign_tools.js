@@ -4,6 +4,160 @@ const correctionFields={"character.name":"Character name","character.class_name"
   "character.title":"Title","character.background":"Background","character.story_summary":"Your story",
   "character.hp":"HP","character.mp":"MP","current_location":"Current location"};
 
+const boardNames = {
+  class: "Class", personal: "Core upgrades", sovereign: "Sovereign upgrades",
+  title: "Titles", origin: "Origins", identity: "Identity upgrades", major: "Major upgrades",
+};
+
+function renderSavedBoards(root, next) {
+  const boards = next.creation?.selection_boards || [];
+  const visible = boards.filter(board => !board.complete || next.phase === "character_draft");
+  if (!visible.length) return;
+  const picker = element("section", undefined, "saved-play-section");
+  picker.append(element("h3", "Saved choices"));
+  paragraph(picker, "Use the choice names in chat.");
+  for (const board of visible) {
+    const detail = element("details");
+    const count = board.selected_ids?.length || 0;
+    const status = board.complete
+      ? (count ? count + " selected" : "Deferred")
+      : "Choose " + (board.pick_count || (board.kind === "class" ? 1 : 2));
+    detail.append(element("summary", (boardNames[board.kind] || "Choices") + " · " + status));
+    for (const offer of board.offers) {
+      const option = element("article", undefined, "saved-offer");
+      option.append(element("strong", offer.name, "rarity-" + offer.rarity));
+      paragraph(option, offer.rarity + (board.selected_ids?.includes(offer.id) ? " · Selected" : ""), "muted");
+      if (offer.form) paragraph(option, offer.form + " · " + offer.domain);
+      if (offer.drive) paragraph(option, offer.drive, "muted");
+      if (offer.summary) paragraph(option, offer.summary);
+      if (offer.play_example) paragraph(option, offer.play_example, "play-example");
+      detail.append(option);
+    }
+    picker.append(detail);
+  }
+  root.append(picker);
+}
+
+function renderSceneParagraph(prose, glossary, entries) {
+  const node = element("p");
+  if (!glossary.length) {
+    node.textContent = prose;
+    return node;
+  }
+  const escaped = glossary.map(row => row.term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const matcher = new RegExp("(?<![\\p{L}\\p{N}])(" + escaped.join("|") + ")(?![\\p{L}\\p{N}])", "giu");
+  let offset = 0;
+  for (const match of prose.matchAll(matcher)) {
+    node.append(document.createTextNode(prose.slice(offset, match.index)));
+    const index = glossary.findIndex(row => row.term.toLowerCase() === match[0].toLowerCase());
+    if (index < 0) {
+      node.append(document.createTextNode(match[0]));
+    } else {
+      const term = glossary[index];
+      const link = element("a", match[0], "saved-term");
+      if (term.rarity) link.classList.add("rarity-" + term.rarity.replace(/[^A-Z]/g, ""));
+      link.href = "#saved-glossary-" + index;
+      link.onclick = event => {
+        event.preventDefault();
+        const entry = entries[index];
+        entry.open = true;
+        entry.querySelector("summary").focus();
+      };
+      node.append(link);
+    }
+    offset = match.index + match[0].length;
+  }
+  node.append(document.createTextNode(prose.slice(offset)));
+  return node;
+}
+
+function renderSavedScene(root, card) {
+  const details = element("details", undefined, "saved-play-section");
+  details.id = "latestScene";
+  details.append(element("summary", "Read the latest scene"));
+  details.append(element("h3", card.title));
+  const glossary = [...(card.glossary || [])].sort((a, b) => b.term.length - a.term.length);
+  const entries = glossary.map((row, index) => {
+    const entry = element("details", undefined, "saved-glossary");
+    entry.id = "saved-glossary-" + index;
+    entry.append(element("summary", row.term));
+    if (row.category) paragraph(entry, row.category, "muted");
+    paragraph(entry, row.description);
+    return entry;
+  });
+  for (const line of card.paragraphs) details.append(renderSceneParagraph(line, glossary, entries));
+  if (entries.length) details.append(element("h4", "Glossary"), ...entries);
+  if (card.choices?.length) {
+    details.append(element("h4", "Choices"));
+    const choices = element("ol");
+    for (const choice of card.choices) {
+      const row = element("li");
+      row.append(element("strong", choice.title));
+      if (choice.description) paragraph(row, choice.description);
+      choices.append(row);
+    }
+    details.append(choices);
+  }
+  root.append(details);
+}
+
+function renderSavedPlay(next) {
+  const panel = $("savedPlay"), root = $("savedPlayContent");
+  const keepSceneOpen = $("latestScene")?.open;
+  root.replaceChildren();
+  panel.hidden = true;
+  if (!next) return;
+  const note = next.continuity || {};
+  if (note.outcome) paragraph(root, note.outcome);
+  if (note.pending_decision) paragraph(root, note.pending_decision, "saved-next-decision");
+  const changes = note.scene_card?.results || [];
+  if (changes.length) {
+    const list = element("ul");
+    list.append(...changes.slice(0, 3).map(change => element("li", change)));
+    root.append(list);
+  }
+  if (next.game_id === "dnd-2024") {
+    const status = [];
+    for (const member of next.party || []) {
+      const facts = [...member.conditions];
+      if (member.spellcasting?.concentration) facts.push("Concentrating on " + member.spellcasting.concentration);
+      const spent = (member.spellcasting?.slots || []).reduce((total, slot) => total + slot.used, 0)
+        + (member.spellcasting?.pact_slots?.used || 0);
+      if (spent) facts.push(spent + (spent === 1 ? " spell slot spent" : " spell slots spent"));
+      if (facts.length) status.push(member.name + " · " + facts.join(", "));
+    }
+    for (const row of status) paragraph(root, row, "muted");
+  }
+  if (usesSovereignLaws(next)) {
+    const milestone = next.quest_log?.find(quest =>
+      quest.system_reward?.level_up && !["completed", "failed", "abandoned"].includes(quest.status));
+    if (milestone) {
+      const terms = milestone.system_reward.level_up;
+      const level = (next.character.level || 1) + 1;
+      paragraph(root, "Next level · " + milestone.name);
+      if (milestone.finish_condition) paragraph(root, milestone.finish_condition, "muted");
+      const major = level % 4 === 0 && terms.major_picks ? " · " + terms.major_picks + " major" : "";
+      paragraph(root, terms.core_picks + " Core · " + terms.sovereign_picks + " Sovereign" + major + " choices", "muted");
+    }
+    renderSavedBoards(root, next);
+  }
+  if (note.scene_card) {
+    renderSavedScene(root, note.scene_card);
+    $("latestScene").open = Boolean(keepSceneOpen);
+  }
+  if (note.developments?.length) {
+    const elsewhere = element("details", undefined, "saved-play-section");
+    elsewhere.append(element("summary", "Elsewhere in the world"));
+    for (const row of note.developments) {
+      elsewhere.append(element("h4", row.title));
+      paragraph(elsewhere, row.situation);
+      if (row.next_sign) paragraph(elsewhere, row.next_sign, "muted");
+    }
+    root.append(elsewhere);
+  }
+  panel.hidden = !root.childElementCount;
+}
+
 function showSaveChanges(root,report){
   root.replaceChildren();
   if(report?.withheld_sections?.length)paragraph(root,"Recorded changes also affect "+report.withheld_sections.map(key=>key.replaceAll("_"," ")).join(", ")+". Hidden or internal details are not displayed.","muted");

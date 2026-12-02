@@ -213,6 +213,10 @@ dialog{color:var(--ink);background:var(--paper);border:1px solid var(--line);bor
 <div class="experience"><p id="progress" class="muted">Select existing state or review the rules.</p><meter id="xpMeter" aria-label="Experience" min="0" max="100" value="0"></meter></div><p id="location" class="muted"></p>
 <p id="syncStatus" role="status" aria-live="polite" data-state="waiting">Waiting for saved state…</p>
 </section>
+<section id="savedPlay" aria-labelledby="savedPlayTitle" hidden>
+  <h2 id="savedPlayTitle">What changed?</h2>
+  <div id="savedPlayContent"></div>
+</section>
 <div id="overviewToolbar" class="toolbar row"><span class="eyebrow toolbar-label">Campaign overview</span></div>
 <div id="hud" class="codex-layout">
 <nav id="sectionNav" class="section-nav" aria-label="Companion sections">
@@ -703,6 +707,7 @@ function renderAbilityInspector(article,ability){
         if(typeof value.flavor_text==="string"&&value.flavor_text.trim())section.append(element("p",value.flavor_text,"ability-flavor"));
         const change=upgradeContent(value,ability);
         if(change)renderValue(section,change);else if(!value.name)paragraph(section,"Ask your GM to record what this upgrade changes.","muted");
+        if(value.play_example)paragraph(section,value.play_example,"ability-flavor");
         renderFacts(section,[["Damage",value.damage===ability.damage?undefined:value.damage],["Duration",value.duration===ability.duration?undefined:value.duration]]);
       }else renderValue(section,abilityCopy(value));
       list.append(section);
@@ -1029,6 +1034,7 @@ function renderCampaign(next){
   if(pending&&(pending.proposal.campaign_id!==next.id||pending.proposal.expected_version!==next.version))showApproval(null);
   $("session").value=next.id;
   if(!changed)return;
+  renderSavedPlay(next);
   const c=next.character,gear=gearRecords(next);
   $("stateVersion").textContent="State version "+next.version+" · Rules "+next.rules_version;
   $("lastEvent").textContent=next.last_event?format(next.last_event):"No recorded events.";
@@ -1162,6 +1168,7 @@ function clearDeletedCampaign(id){
   for(const option of $("session").options)if(option.value===id)option.remove();
   if(state?.id!==id)return;
   state=null;lastSelected=null;lastVerifiedAt=null;showApproval(null);
+  renderSavedPlay(null);
   resetDashboardSearch();
   $("session").value="";$("hero").textContent="No campaign selected";$("resources").replaceChildren();
   $("progress").textContent="Select a saved game to continue.";$("location").textContent="";$("xpMeter").value=0;

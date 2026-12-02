@@ -18,6 +18,22 @@ document.getElementById('run').onclick=async()=>{
   const response=await fetch('/test-laws-fixture',{method:'POST'}),fixture=await response.json();
   assert(response.ok,JSON.stringify(fixture));
   await w.switchGame('sovereign-system');await w.callTool('get_campaign',{campaign_id:fixture.campaign.id});
+  await test('Saved choices and scene remain readable at side-panel width',()=>{
+   const panel=d.getElementById('savedPlay'), before=w.lastFixturePrompt;
+   assert(panel.textContent.includes('Shelter the creek travelers')&&panel.textContent.includes('2 Core · 2 Sovereign'),'Next milestone and reward missing');
+   const board=[...panel.querySelectorAll('details')].find(n=>n.querySelector('summary').textContent.includes('Sovereign upgrades'));
+   board.open=true;assert(board.querySelectorAll('.saved-offer').length===6,'Saved offer count changed');
+   assert(board.innerText.includes('Borrow a ferry window')&&!board.innerText.includes('ferry-0'),'Player-facing option name missing');
+   board.open=false;frame.style.width='375px';
+   const scene=d.getElementById('latestScene');scene.open=true;
+   const link=scene.querySelector('.saved-term');
+   assert(link.parentElement.textContent.includes("The Glass Moths, each bright"),'Glossary split the prose or its punctuation');
+   assert(w.getComputedStyle(link).display==='inline','Inline glossary link changed the text flow');
+   link.click();assert(scene.querySelector('.saved-glossary').open&&d.activeElement.tagName==='SUMMARY','Glossary did not open or receive focus');
+   assert(scene.innerText.includes('Signal across the creek')&&w.lastFixturePrompt===before,'Reading the scene sent a gameplay action');
+   assert(d.documentElement.scrollWidth<=377,'Saved scene overflowed narrow width');
+   frame.style.width='1100px';
+  });
   await test('Origin, Title and collapsible story show actual capabilities',()=>{
    d.getElementById('nav-character').click();const panel=d.getElementById('character');
    assert(panel.textContent.includes('An unclaimed invitation')&&panel.textContent.includes('The Door Opener'),'Identity missing');

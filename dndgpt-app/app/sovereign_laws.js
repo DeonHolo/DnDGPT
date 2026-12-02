@@ -110,6 +110,7 @@ function renderLawsOwner(parent, owner, label, visual = true) {
     for (const upgrade of upgrades) {
       history.append(element("h4", upgrade.name, "rarity-" + upgrade.rarity));
       renderValue(history, lawsText(upgrade));
+      if (upgrade.play_example) paragraph(history, upgrade.play_example, "ability-flavor");
     }
   }
   return card;

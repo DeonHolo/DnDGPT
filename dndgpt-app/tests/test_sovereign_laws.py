@@ -8,12 +8,54 @@ from app.engine import EngineError
 from app.game_profiles import SOVEREIGN, SOVEREIGN_LAWS, rule_source
 from app.game_random import GameRandom
 from app.rules import Dice
+from app.sovereign_laws import SAVED_BOARD_SETUP
 from .test_server import tool
 
 
-def build(mode="bound", paired=False):
+def offer(identity, name, rarity="RARE", **fields):
+    return {"id": identity, "name": name, "rarity": rarity,
+            "summary": "Opens a different approach.", "play_example": "Carry a guest through a reflection.", **fields}
+
+
+def opening_boards(changes, mode):
+    creation = changes["creation"]
+    character = changes["character"]
+    chosen_class = offer("keeper", character["class_name"], character["rarity"], embodiment=mode,
+                         form="Inn reflection", domain="The mirrored inn", drive="Shelter stranded guests")
+    cast = (
+        ("Storm whale", "mobile", "Tie drowned ships to the surface", "Pull a wreck up inside its storm wake."),
+        ("Living aqueduct", "bound", "Keep the upper streets from collapsing", "Divert a flood through its own stone ribs."),
+        ("Many-bodied flock", "distributed", "Gather voices erased from public songs", "Hear a lost verse by surrounding its singer."),
+        ("Road made of bells", "bound", "Bring travelers back to a forgotten market", "Sound a bell to make a dead-end road lead home."),
+        ("Burrowing star", "mobile", "Find a resting place beneath the cold coast", "Dig through wet clay by hardening a tunnel with light."),
+        ("Moonlit marsh", "bound", "Keep migratory creatures safe through winter", "Raise a quiet reed bed from drowned farmland."),
+        ("Scattered masks", "distributed", "Collect unfinished roles from abandoned theaters", "Take turns speaking with a missing actor's voice."),
+        ("Glass tide", "mobile", "Reclaim pieces lost when the shore changed", "Lift an object in a wave that remembers its shape."),
+        ("Walking ruin", "mobile", "Carry displaced towns into new territory", "March with a village sheltered inside the collapsed tower."),
+        ("Rain library", "bound", "Preserve accounts of places no longer on the map", "Read a town's last day from rain caught in a gutter."),
+        ("Shared dream", "distributed", "Find the child whose dream connects its sleepers", "Leave the same clue in three sleeping minds."),
+    )
+    others = [offer("other-" + str(n), name, embodiment=body, form=name,
+                    domain="Territory of " + name, drive=drive, play_example=example)
+              for n, (name, body, drive, example) in enumerate(cast)]
+    boards = [{"id": "opening-class", "kind": "class", "offers": [chosen_class, *others],
+               "selected_ids": ["keeper"], "complete": True}]
+    for key, kind, picks in (
+        ("core", "personal", changes["upsert"]["abilities"][0]["upgrades"]),
+        ("sovereign", "sovereign", changes["sovereignty"]["domain"]["upgrades"]),
+        ("origin", "origin", creation.get("origins") or [creation["origin"]]),
+        ("title", "title", creation.get("titles") or [creation["title"]]),
+    ):
+        offers = [offer(row["id"], row["name"], row["rarity"]) for row in picks]
+        offers.extend(offer(key + "-option-" + str(n), key + " option " + str(n)) for n in range(6 - len(picks)))
+        boards.append({"id": "opening-" + key, "kind": kind, "offers": offers,
+                       "selected_ids": [row["id"] for row in picks], "complete": True})
+    return boards
+
+
+def build(mode="bound", paired=False, rarity="RARE"):
     changes = {
-        "character": {"name": "The Still Guest", "class_name": "Keeper of reflections", "rarity": "RARE",
+        "character": {"name": "The Still Guest", "class_name": "Keeper of reflections", "rarity": rarity,
                       "story_summary": "A guest woke in the village's empty mirrors."},
         "creation": {
             # Retain the previously published single-identity fixture for compatibility checks.
@@ -31,7 +73,7 @@ def build(mode="bound", paired=False):
                 "recognition": "The inn's rescued guests know the name.",
                 "effect": "Can open a door by touching its reflected handle.", "upgrades": []}},
         "upsert": {"abilities": [
-            {"id": key, "name": name, "rarity": "RARE", "mechanics_display": effect,
+            {"id": key, "name": name, "rarity": rarity, "mechanics_display": effect,
              "simple": effect, "flavor_text": "A guest answers from the glass.",
              "appearance": "Silver handprints gather at the mirror's edge as the guest " + name.lower() + ".", "upgrades": []}
             for key, name, effect in (
@@ -66,6 +108,7 @@ def build(mode="bound", paired=False):
     changes["sovereignty"]["domain"]["upgrades"] = [{"id": "opening-domain-" + str(n), "name": "The inn remembers " + str(n),
         "rarity": "RARE", "effect": "House a guest safely in connected glass." if n == 0 else "Leave a message for a later guest.", "source": "Creation"}
         for n in range(changes["creation"]["selection_policy"]["picks"])]
+    changes["creation"]["selection_boards"] = opening_boards(changes, mode)
     return changes
 
 
@@ -123,7 +166,7 @@ def test_identity_quest_awards_development_once_and_restores_with_its_history(en
     origin = copy.deepcopy(state["creation"][scope])
     origin["effect"] += " Can bring an invited guest through a reflected doorway."
     origin["upgrades"] = [{"id": "guest", "name": "An invitation for two", "rarity": "RARE",
-                           "effect": "Bring an invited guest through a reflected doorway.", "source": "quest:invitation"}]
+                           "effect": "Bring an invited guest through a reflected doorway.", "play_example": "Carry the flood warden through the inn window.", "source": "quest:invitation"}]
     with pytest.raises(EngineError, match="completed quest"):
         game.update("owner-a", state["id"], "laws-too-early", state["version"], "Attempt early reward",
                     {"creation": {scope: origin}})
@@ -230,9 +273,10 @@ def test_twelve_independent_class_rolls_and_complete_board_contract(engine):
     assert used == [10000] * 24
     assert [row["result"]["final_rarity"] for row in receipt["results"]] == ["COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY", "UNIQUE"] * 2
     assert random.roll("owner-a", "twelve-class-rarities", requests, draft["id"]) == receipt
-    board = {"id": "class-board", "kind": "class", "offers": [
-        {"id": "class-" + str(n), "name": "Creature concept " + str(n), "rarity": row["result"]["final_rarity"]}
-        for n, row in enumerate(receipt["results"])], "selected_ids": [], "complete": False}
+    board = copy.deepcopy(build()["creation"]["selection_boards"][0])
+    board.update(selected_ids=[], complete=False)
+    for item, roll in zip(board["offers"], receipt["results"]):
+        item["rarity"] = roll["result"]["final_rarity"]
     with pytest.raises(EngineError, match="complete board"):
         game.update("owner-a", draft["id"], "three-classes", draft["version"], "Attempt a reduced board",
                     {"creation": {"selection_boards": [{**board, "offers": board["offers"][:3]}]}})
@@ -246,18 +290,11 @@ def test_two_identity_picks_and_six_option_upgrade_boards_start_without_losing_f
     game = ChatGame(engine)
     draft = game.create("owner-a", "Paired identity", "pairs-create", True, SOVEREIGN)
     changes = build(paired=True)
-    board = {"id": "opening-refinements", "kind": "personal", "offers": [
-        {"id": "refinement-" + str(n), "name": "New application " + str(n), "rarity": "RARE"} for n in range(6)],
-        "selected_ids": ["refinement-0"], "complete": True}
-    changes["creation"]["selection_boards"] = [board]
+    board = next(board for board in changes["creation"]["selection_boards"] if board["id"] == "opening-core")
+    second = board["selected_ids"].pop()
     with pytest.raises(EngineError, match="selected picks"):
         game.update("owner-a", draft["id"], "pairs-one-pick", 1, "Attempt one of two picks", changes, True)
-    board["selected_ids"].append("refinement-1")
-    law = changes["upsert"]["abilities"][0]
-    law["mechanics_display"] += " Carry an invited guest and leave a return reflection."
-    law["upgrades"] = [{"id": "refinement-" + str(n), "name": "New application " + str(n), "rarity": "RARE",
-                        "effect": effect, "source": "Creation"} for n, effect in enumerate(
-                            ("Carry an invited guest.", "Leave a return reflection."))]
+    board["selected_ids"].append(second)
     result = game.update("owner-a", draft["id"], "pairs-start", 1, "Choose both identity traits and Titles", changes, True)
     assert game.update("owner-a", draft["id"], "pairs-start", 1, "Choose both identity traits and Titles", changes, True) == result
     state = result["campaign"]
@@ -275,9 +312,6 @@ def test_future_offer_preferences_preserve_issued_boards_and_paused_creature(eng
     game = ChatGame(engine)
     draft = game.create("owner-a", "Offer preferences", "offer-prefs-create", True, SOVEREIGN)
     changes = build(paired=True)
-    changes["creation"]["selection_boards"] = [{"id": "old-board", "kind": "personal", "offers": [
-        {"id": "old-" + str(n), "name": "Old application " + str(n), "rarity": "RARE"} for n in range(6)],
-        "selected_ids": ["old-0", "old-1"], "complete": True}]
     state = game.update("owner-a", draft["id"], "offer-prefs-start", 1, "Choose the creature", changes, True)["campaign"]
     from .conftest import commit
     state = commit(engine, state, "pause")["campaign"]
@@ -287,6 +321,115 @@ def test_future_offer_preferences_preserve_issued_boards_and_paused_creature(eng
     assert saved["character"] == state["character"] and saved["abilities"] == state["abilities"]
     assert saved["creation"]["selection_boards"] == state["creation"]["selection_boards"]
     assert saved["rules_check"]["ready"]
+
+
+def test_missing_opening_board_blocks_start_and_saved_choices_survive_partial_updates(engine):
+    game = ChatGame(engine)
+    draft = game.create("owner-a", "Recoverable choices", "board-recovery-create", True, SOVEREIGN)
+    changes = build(paired=True)
+    boards = changes["creation"].pop("selection_boards")
+    for upgrade in (*changes["upsert"]["abilities"][0]["upgrades"], *changes["sovereignty"]["domain"]["upgrades"]):
+        upgrade["play_example"] = "Use the new capability to guide someone through the inn's marked glass."
+    with pytest.raises(EngineError, match="sovereign choices"):
+        game.update("owner-a", draft["id"], "missing-all-boards", 1, "Skip the choices", changes, True)
+    class_board = {**boards[0], "selected_ids": [], "complete": False}
+    issued = game.update("owner-a", draft["id"], "save-class-board", 1, "Offer classes",
+                         {"world": changes["world"], "creation": {"selection_boards": [class_board]}})["campaign"]
+    changed = copy.deepcopy(class_board)
+    changed["offers"][0]["rarity"] = "UNIQUE"
+    with pytest.raises(EngineError, match="original rarity rolls"):
+        game.update("owner-a", draft["id"], "reroll-hidden", issued["version"], "Rewrite an offer",
+                    {"creation": {"selection_boards": [changed]}})
+    changes["creation"]["selection_boards"] = [
+        {"id": "opening-class", "selected_ids": ["keeper"], "complete": True}, *boards[1:]]
+    started = game.update("owner-a", draft["id"], "apply-saved-boards", issued["version"],
+                          "Choose the creature", changes, True)["campaign"]
+    assert started["creation"]["selection_boards"][0]["offers"] == issued["creation"]["selection_boards"][0]["offers"]
+    assert len(started["sovereign_world_cast"]) == 11
+    assert all(not actor["introduced"] for actor in started["sovereign_world_cast"])
+    assert "sovereign:keeper" not in {actor["id"] for actor in started["sovereign_world_cast"]}
+
+
+def test_bound_domain_playtest_rival_changes_scene_and_new_domain_move_changes_next_choice(engine):
+    game, state = start_pair(engine)
+    identity = state["id"]
+    assert state["creation"]["sovereign_body"]["mode"] == "bound"
+    rival = next(actor for actor in state["sovereign_world_cast"] if actor["form"] == "Living aqueduct")
+    assert not rival["introduced"]
+
+    def save(label, changes):
+        nonlocal state
+        state = game.update("owner-a", identity, label, state["version"], label, changes)["campaign"]
+
+    quest = level_quest("save-the-guests")
+    quest.update(name="Shelter the stranded ferry crew", finish_condition="The ferry crew reaches living shelter.")
+    quest["objectives"][0]["text"] = "Guide the crew into the mirrored inn"
+    save("announce-milestone", {"upsert": {"quest_log": [quest]}})
+    # The body stays fixed. The player acts through a marked reflection while another Sovereign acts independently.
+    dice = GameRandom(engine.store, Dice(lambda _: 0), engine)
+    draw = dice.roll("owner-a", "hold-floodgate", [
+        {"kind": "maneuver", "label": "Brace the inn sluice from its reflection", "edge": "even"}], identity)
+    assert draw["results"][0]["result"]["kept"] == 1
+    save("first-brace-fails", {
+        "continuity": {"outcome": "The sluice gives under the backflow.",
+                       "obstacles": {"sluice": {"name": "The inn sluice", "attempts": 1, "status": "open"}},
+                       "developments": [{"title": "The upper streets drain",
+                                         "situation": "Water is arriving from the Living Aqueduct's Domain."}]},
+        "life_updates": {"actors": [{"id": rival["id"], "name": rival["name"], "kind": "rival",
+                                    "description": "A living stone waterway above the town.",
+                                    "goal": "Drain the upper streets before they collapse."}]},
+    })
+    assert next(actor for actor in state["sovereign_world_cast"] if actor["id"] == rival["id"])["introduced"]
+    assert engine.get_campaign("owner-a", identity)["continuity"]["obstacles"]["sluice"]["attempts"] == 1
+    with pytest.raises(EngineError, match="second attempt"):
+        save("same-lock-new-menu", {"continuity": {
+            "obstacles": {"sluice": {"name": "The flood gate", "attempts": 2, "status": "open"}}}})
+    save("redirect-to-reflections", {"continuity": {
+        "obstacles": {"sluice": {"name": "The flood gate", "attempts": 2, "status": "redirected"}},
+        "outcome": "The sluice route closes. The ferry draws alongside a marked reflection.",
+        "pending_decision": "Lead the crew through the reflected doorway or stay to warn the Aqueduct.",
+    }})
+    with pytest.raises(EngineError, match="attempt count and outcome"):
+        save("retry-the-closed-route", {"continuity": {
+            "obstacles": {"sluice": {"name": "Another name for the gate", "attempts": 1, "status": "open"}}}})
+
+    quest = copy.deepcopy(state["quest_log"][0])
+    quest["objectives"][0]["status"] = "done"
+    save("shelter-the-crew", {"upsert": {"quest_log": [quest]}})
+    assert state["character"]["level"] == 2
+    assert state["quest_settlements"]["save-the-guests"]["system"]["sovereign_picks"] == 2
+    domain = copy.deepcopy(state["sovereignty"]["domain"])
+    new_moves = [
+        {"id": "loan-mirrors", "name": "Windows on Loan", "rarity": "RARE",
+         "effect": "An invited crew can temporarily link its intact shipboard glass to the inn.",
+         "play_example": "Send the Glass Moths through a ferry window beyond your anchored shoreline."},
+        {"id": "open-dry-dock", "name": "A Room for the Tide", "rarity": "RARE",
+         "effect": "The inn can turn a connected room into a dry dock for a small vessel.",
+         "play_example": "House the ferry inside the mirrored pantry until its hull can be repaired."},
+    ]
+    options = [{**move, "summary": move["effect"]} for move in new_moves]
+    options.extend(offer("level-option-" + str(n), "Alternate development " + str(n)) for n in range(4))
+    board = {"id": "ferry-developments", "kind": "sovereign", "offers": options, "selected_ids": [], "complete": False}
+    save("issue-earned-development-choices", {"creation": {"selection_boards": [board]}})
+    for move in new_moves:
+        domain["upgrades"].append({**move, "source": "quest:save-the-guests"})
+    save("unlock-two-domain-moves", {"sovereignty": {"domain": domain},
+          "creation": {"selection_boards": [{"id": board["id"], "selected_ids": [move["id"] for move in new_moves],
+                                             "complete": True}]}})
+    save("use-the-loaned-window", {"continuity": {
+        "outcome": "The flock reaches the drifting ferry through its borrowed window.",
+        "pending_decision": "Reach the flooded quay or pull the ferry into the inn for repairs.",
+        "scene_card": {"title": "The Ferry in the Window",
+                       "paragraphs": ["With Windows on Loan, the Glass Moths cross into the drifting ferry's window."],
+                       "glossary": [{"term": "Windows on Loan", "description": new_moves[0]["effect"], "rarity": "RARE"}],
+                       "choices": [{"title": "Reach the flooded quay"}, {"title": "Shelter the ferry"}],
+                       "results": ["The flock reached a vessel beyond the inn's anchored glass."]}}})
+    saved = engine.get_campaign("owner-a", identity)
+    assert saved["creation"]["sovereign_body"] == state["creation"]["sovereign_body"]
+    assert saved["creation"]["sovereign_body"]["core_location"] == "The silver window above the inn"
+    assert saved["sovereignty"]["domain"]["upgrades"][-2]["play_example"] == new_moves[0]["play_example"]
+    assert saved["continuity"]["scene_card"]["choices"][1]["title"] == "Shelter the ferry"
+    assert len(saved["creation"]["selection_boards"]) == 6
 
 
 def test_advertised_two_pick_identity_reward_applies_both_once_and_preserves_parent_rarity(engine):
@@ -303,7 +446,7 @@ def test_advertised_two_pick_identity_reward_applies_both_once_and_preserves_par
         origin["effect"] += " The recovered glass enables a new use."
         origin["upgrades"] = [{"id": "awakening-" + str(n), "name": "New glass application " + str(n),
             "effect": "Carry a reflected guest." if n == 0 else "Keep a reflected warmth through rain.",
-            "rarity": "EPIC", "source": "quest:lost-glass"}]
+            "rarity": "EPIC", "play_example": "Bring warmth through the recovered glass to a stranded guest.", "source": "quest:lost-glass"}]
     quest["objectives"][0]["status"] = "done"
     changes = {"creation": {"origins": origins}, "upsert": {"quest_log": [quest]}}
     result = game.update("owner-a", state["id"], "two-rewards-close", state["version"], "The glass returns", changes)
@@ -387,10 +530,10 @@ def test_numbered_levels_pay_regular_and_fourth_level_rewards_once(engine):
             for n in range(2):
                 law["upgrades"].append({"id": key + kind + str(n), "name": "New reflection " + key + kind + str(n),
                     "rarity": "RARE", "effect": "A new way to carry a real guest through connected glass.",
-                    "source": "quest:" + key, "award_kind": kind})
+                    "play_example": "Carry a stranded guest past the ford through marked glass.", "source": "quest:" + key, "award_kind": kind})
         for n in range(2):
             domain["upgrades"].append({"id": key + "domain" + str(n), "name": "A new guest room " + key + str(n),
-                "rarity": "RARE", "effect": "The inn can house an expedition in an established reflection.", "source": "quest:" + key})
+                "rarity": "RARE", "effect": "The inn can house an expedition in an established reflection.", "play_example": "Let the stranded expedition shelter inside the window.", "source": "quest:" + key})
         law["mechanics_display"] += " Carry another kind of guest through established glass."
         domain["effect"] += " House another kind of expedition."
         changes = {"upsert": {"quest_log": [quest], "abilities": [law]}, "sovereignty": {"domain": domain}}
@@ -425,7 +568,7 @@ def test_ascension_promotes_all_four_laws_preserving_existing_upgrades(engine):
     old_children = copy.deepcopy(law["upgrades"])
     for n in range(2):
         law["upgrades"].append({"id": "ascend-" + str(n), "name": "A larger reflection " + str(n), "rarity": "EPIC",
-            "effect": "Let an established mirror shelter a moving place.", "source": "quest:ascend", "award_kind": "ascension"})
+            "effect": "Let an established mirror shelter a moving place.", "play_example": "Shelter the drifting raft inside the ferry mirror.", "source": "quest:ascend", "award_kind": "ascension"})
     law["mechanics_display"] += " Shelter a moving place in an established reflection."
     result = game.update("owner-a", state["id"], "ascension-close", state["version"], "The ascension is earned", {"upsert": {"quest_log": [quest], "abilities": [law]}})
     saved = result["campaign"]
@@ -464,10 +607,7 @@ def test_maneuver_receipt_preserves_declared_stakes_even_on_bad_advantaged_roll(
 def test_unique_ascension_with_level_keeps_both_rewards_and_does_not_lower_the_class(engine):
     game = ChatGame(engine)
     draft = game.create("owner-a", "Unique source", "unique-source-create", True, SOVEREIGN)
-    changes = build(paired=True)
-    changes["character"]["rarity"] = "UNIQUE"
-    for law in changes["upsert"]["abilities"]:
-        law["rarity"] = "UNIQUE"
+    changes = build(paired=True, rarity="UNIQUE")
     state = game.update("owner-a", draft["id"], "unique-source-start", 1, "Choose the Unique fixture", changes, True)["campaign"]
     quest = level_quest("unique-source")
     quest["system_reward"]["class_ascension"] = True
@@ -518,4 +658,4 @@ def test_new_build_requires_visible_power_and_ally_descriptions_before_start(eng
         game.update("owner-a", draft["id"], "ally-appearance-missing", 1, "Choose the creature", changes, True)
     changes["sovereignty"]["commanders"][0]["appearance"] = "A broad, translucent porter with lamplight trapped in its hands."
     saved = game.update("owner-a", draft["id"], "appearance-complete", 1, "Choose the creature", changes, True)["campaign"]
-    assert saved["rules_check"]["ready"] and saved["creation"]["setup_version"] == 3
+    assert saved["rules_check"]["ready"] and saved["creation"]["setup_version"] == SAVED_BOARD_SETUP
