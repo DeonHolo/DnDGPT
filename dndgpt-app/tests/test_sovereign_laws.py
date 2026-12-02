@@ -22,22 +22,13 @@ def opening_boards(changes, mode):
     character = changes["character"]
     chosen_class = offer("keeper", character["class_name"], character["rarity"], embodiment=mode,
                          form="Inn reflection", domain="The mirrored inn", drive="Shelter stranded guests")
-    cast = (
-        ("Storm whale", "mobile", "Tie drowned ships to the surface", "Pull a wreck up inside its storm wake."),
-        ("Living aqueduct", "bound", "Keep the upper streets from collapsing", "Divert a flood through its own stone ribs."),
-        ("Many-bodied flock", "distributed", "Gather voices erased from public songs", "Hear a lost verse by surrounding its singer."),
-        ("Road made of bells", "bound", "Bring travelers back to a forgotten market", "Sound a bell to make a dead-end road lead home."),
-        ("Burrowing star", "mobile", "Find a resting place beneath the cold coast", "Dig through wet clay by hardening a tunnel with light."),
-        ("Moonlit marsh", "bound", "Keep migratory creatures safe through winter", "Raise a quiet reed bed from drowned farmland."),
-        ("Scattered masks", "distributed", "Collect unfinished roles from abandoned theaters", "Take turns speaking with a missing actor's voice."),
-        ("Glass tide", "mobile", "Reclaim pieces lost when the shore changed", "Lift an object in a wave that remembers its shape."),
-        ("Walking ruin", "mobile", "Carry displaced towns into new territory", "March with a village sheltered inside the collapsed tower."),
-        ("Rain library", "bound", "Preserve accounts of places no longer on the map", "Read a town's last day from rain caught in a gutter."),
-        ("Shared dream", "distributed", "Find the child whose dream connects its sleepers", "Leave the same clue in three sleeping minds."),
-    )
-    others = [offer("other-" + str(n), name, embodiment=body, form=name,
-                    domain="Territory of " + name, drive=drive, play_example=example)
-              for n, (name, body, drive, example) in enumerate(cast)]
+    others = [
+        offer("other-" + str(n), "Class option " + str(n + 1),
+              embodiment=("mobile", "bound", "distributed")[n % 3],
+              form="Distinct test form " + str(n + 1), domain="Independent domain " + str(n + 1),
+              drive="Independent goal " + str(n + 1), play_example="Distinct test application " + str(n + 1))
+        for n in range(11)
+    ]
     boards = [{"id": "opening-class", "kind": "class", "offers": [chosen_class, *others],
                "selected_ids": ["keeper"], "complete": True}]
     for key, kind, picks in (
@@ -354,7 +345,7 @@ def test_bound_domain_playtest_rival_changes_scene_and_new_domain_move_changes_n
     game, state = start_pair(engine)
     identity = state["id"]
     assert state["creation"]["sovereign_body"]["mode"] == "bound"
-    rival = next(actor for actor in state["sovereign_world_cast"] if actor["form"] == "Living aqueduct")
+    rival = next(actor for actor in state["sovereign_world_cast"] if actor["id"] == "sovereign:other-1")
     assert not rival["introduced"]
 
     def save(label, changes):
@@ -374,9 +365,9 @@ def test_bound_domain_playtest_rival_changes_scene_and_new_domain_move_changes_n
         "continuity": {"outcome": "The sluice gives under the backflow.",
                        "obstacles": {"sluice": {"name": "The inn sluice", "attempts": 1, "status": "open"}},
                        "developments": [{"title": "The upper streets drain",
-                                         "situation": "Water is arriving from the Living Aqueduct's Domain."}]},
+                                         "situation": "Water is arriving from an independent Sovereign's Domain."}]},
         "life_updates": {"actors": [{"id": rival["id"], "name": rival["name"], "kind": "rival",
-                                    "description": "A living stone waterway above the town.",
+                                    "description": "A neighboring Sovereign bound to the upper streets.",
                                     "goal": "Drain the upper streets before they collapse."}]},
     })
     assert next(actor for actor in state["sovereign_world_cast"] if actor["id"] == rival["id"])["introduced"]
