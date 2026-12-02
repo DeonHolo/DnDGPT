@@ -15,9 +15,17 @@ function send(result){frame.contentWindow.postMessage({jsonrpc:'2.0',method:'ui/
 window.addEventListener('message',async event=>{
  if(event.source!==frame.contentWindow||event.data?.jsonrpc!=='2.0')return;const m=event.data,peer=event.source;
  if(m.method==='ui/initialize'){initRequests++;initAt=performance.now();if(['legacy','late'].includes(scenario))return;const reply=()=>peer.postMessage({jsonrpc:'2.0',id:m.id,result:{protocolVersion:'2026-01-26',hostInfo:{name:'Connection regression host',version:'1'},hostCapabilities:{serverTools:{},message:{text:{}}},hostContext:{displayMode:'inline'}}},'*');if(scenario==='slow')setTimeout(reply,1200);else reply();return}
- if(m.method==='ui/notifications/initialized'){initialized++;window.connectionHostReady=true;readyAt=performance.now();send({structuredContent:{game_id:'sovereign-system',campaign:fixture.campaign}});return}
+ if(m.method==='ui/notifications/initialized'){initialized++;window.connectionHostReady=true;readyAt=performance.now();send({structuredContent:{game_id:'sovereign-system',campaign:scenario.startsWith('missing-')?null:fixture.campaign}});return}
  if(m.id===undefined)return;let result={};
- if(m.method==='tools/call'){try{assert(initialized>0,'Modern host rejected a tool call before readiness');result=await call(m.params.name,m.params.arguments);if(m.params.name==='get_dashboard_update'&&m.params.arguments?.campaign_id===holdCampaign){heldResponse=true;await wait(900)}}catch(e){peer.postMessage({jsonrpc:'2.0',id:m.id,error:{code:-32000,message:e.message}},'*');return}}
+ if(m.method==='tools/call'){try{assert(initialized>0,'Modern host rejected a tool call before readiness');
+  const name=m.params.name;
+  if(scenario.startsWith('missing-')&&(name==='get_dashboard_update'||scenario==='missing-standard'&&['list_campaigns','get_campaign'].includes(name))){
+    calls.push(name);
+    throw Error(JSON.stringify({detail:'MCP Resource not found'}));
+  }
+  result=await call(name,m.params.arguments);
+  if(name==='get_dashboard_update'&&m.params.arguments?.campaign_id===holdCampaign){heldResponse=true;await wait(900)}
+ }catch(e){peer.postMessage({jsonrpc:'2.0',id:m.id,error:{code:-32000,message:e.message}},'*');return}}
  peer.postMessage({jsonrpc:'2.0',id:m.id,result},'*');
 });
 async function load(mode,partial=false){scenario=mode;initialized=0;window.connectionHostReady=false;initRequests=0;readyAt=0;calls=[];loadedAt=performance.now();await new Promise(resolve=>{frame.onload=resolve;frame.src=mode==='standard'||mode==='late'?'/test-widget?connection='+mode:'/test-legacy-widget?neutral=true&partial='+partial+'&strict='+(mode==='slow')});await until(()=>initRequests===1,'Host initialization attempt was not received');return frame.contentDocument}
@@ -38,6 +46,22 @@ document.getElementById('run').onclick=async()=>{
  await test('A narrow standard side panel updates without losing the open chapter',async()=>{frame.style.width='375px';await load('standard');const d=frame.contentDocument;await until(()=>d.getElementById('hero')?.textContent.includes('The Still Guest'),'Standard panel did not load');d.getElementById('nav-sovereignty').click();const current=fixture.campaign,changed=await call('save_chat_update',{campaign_id:current.id,action_id:'connection-standard-sync-'+crypto.randomUUID(),expected_version:current.version,summary:'Separate chat save for standard side panel',changes:{current_location:'The rainlit landing'}});assert(!changed.isError,JSON.stringify(changed));fixture.campaign=changed.structuredContent.campaign;await until(()=>d.getElementById('location').textContent==='The rainlit landing','Narrow standard panel missed the save',8000);assert(!d.getElementById('page-sovereignty').hidden,'Refresh lost the selected chapter');assert(d.documentElement.scrollWidth<=377,'Narrow dashboard overflowed');frame.style.width='1100px'});
  await test('Temporary sync failure recovers automatically on the same panel',async()=>{const w=frame.contentWindow,d=frame.contentDocument,count=initialized;failUpdates=1;await w.refresh().catch(()=>{});assert(d.getElementById('syncStatus').dataset.state==='stale','Failed read claimed the save was checked');const current=fixture.campaign,changed=await call('save_chat_update',{campaign_id:current.id,action_id:'connection-recover-'+crypto.randomUUID(),expected_version:current.version,summary:'Save during temporary disconnect',changes:{current_location:'The recovered bridge'}});assert(!changed.isError,JSON.stringify(changed));fixture.campaign=changed.structuredContent.campaign;await until(()=>d.getElementById('location').textContent==='The recovered bridge','Polling did not recover after temporary failure',14000);assert(d.getElementById('syncStatus').dataset.state!=='stale'&&frame.contentDocument===d&&initialized===count,'Recovery left a stale or recreated panel')});
  await test('A delayed poll for the old save cannot replace a newly selected campaign',async()=>{const w=frame.contentWindow,d=frame.contentDocument,second=await call('create_chat_game',{name:'Other disposable campaign',action_id:'connection-other-'+crypto.randomUUID(),disposable:true,game_id:'sovereign-system'});assert(!second.isError,JSON.stringify(second));const other=second.structuredContent.campaign;await w.callTool('get_dashboard_update',{game_id:'sovereign-system'});holdCampaign=fixture.campaign.id;heldResponse=false;const oldRead=w.refresh();await until(()=>heldResponse,'Old save poll was not held');const select=d.getElementById('session');select.value=other.id;select.dispatchEvent(new w.Event('change'));await until(()=>select.value===other.id&&d.getElementById('stateVersion').textContent.includes('State version '+other.version),'New save did not load');await oldRead;assert(select.value===other.id,'Late old save replaced the chosen campaign');holdCampaign=null;select.value=fixture.campaign.id;select.dispatchEvent(new w.Event('change'));await until(()=>d.getElementById('hero').textContent.includes('The Still Guest'),'Original disposable save did not restore')});
+ for(const mode of ['missing-update','missing-standard']){
+  await test(mode==='missing-update'?'Missing app-only refresh falls back before a campaign is selected':'Missing standard route recovers through the compatibility bridge',async()=>{
+    const d=await load(mode),w=frame.contentWindow,select=d.getElementById('session');
+    await until(()=>[...select.options].some(o=>o.value===fixture.campaign.id),'Fallback did not load saved games');
+    assert(select.value===''&&d.getElementById('hero').textContent==='No campaign selected','Fallback selected a campaign automatically');
+    select.value=fixture.campaign.id;select.dispatchEvent(new w.Event('change'));
+    await until(()=>d.getElementById('hero').textContent.includes('The Still Guest')&&d.getElementById('syncStatus').dataset.state==='saved','Fallback did not load the selected save');
+    const current=fixture.campaign,location='Connection regression '+mode;
+    const commit=await call('save_chat_update',{campaign_id:current.id,action_id:'connection-fallback-'+crypto.randomUUID(),expected_version:current.version,summary:'Separate save for fallback test',changes:{current_location:location}});
+    assert(!commit.isError,JSON.stringify(commit));fixture.campaign=commit.structuredContent.campaign;
+    await until(()=>d.getElementById('location').textContent===location,'Fallback did not keep the mounted save current',13000);
+    assert(calls.filter(name=>name==='get_dashboard_update').length===1,'Unavailable tool was retried in the same panel');
+    assert(!calls.includes('render_dashboard')&&!w.legacyCalls.includes('render_dashboard')&&frame.contentDocument===d,'Fallback reopened the dashboard');
+    assert(!d.getElementById('notice').textContent.includes('MCP Resource not found'),'Raw error was shown despite recovery');
+  });
+ }
  }catch(e){results.push({name:'Setup',passed:false,error:e.message})}
  const report={passed:results.every(r=>r.passed),results,environment:'In-app browser, real authenticated local MCP, disposable save',production_campaign_writes:0};document.getElementById('result').textContent=report.passed?'All '+results.length+' checks passed':'Failed: '+JSON.stringify(results.filter(r=>!r.passed));await fetch('/test-host-connection-record',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(report)});document.getElementById('run').disabled=false;
 };

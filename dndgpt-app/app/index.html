@@ -300,7 +300,13 @@ function rpc(method,params){
     window.parent.postMessage({jsonrpc:"2.0",id,method,params},"*");
   });
 }
-function notice(text){$("notice").textContent=text}
+function missingMcpResource(message){
+  return /\bMCP Resource not found\b/i.test(message||"");
+}
+function notice(text){
+  $("notice").textContent=missingMcpResource(text)?
+    "ChatGPT couldn’t connect this dashboard to saved games. Reopen the dashboard once to reconnect.":text;
+}
 function updateSyncStatus(){
   $("gameSelect").disabled=deleting||deletionStarted||busy;
   $("newGame").disabled=!currentGame||deleting||deletionStarted||busy;
@@ -463,14 +469,15 @@ function restorePreferences(){
   // toggle events are queued; restore guard lasts until they have fired.
   setTimeout(()=>{restoring=false},0);
 }
-async function callTool(name,args={}){
+async function callTool(name,args={},viaCompatibility=false){
   const requestEpoch=gameEpoch;
-  const checksState=["get_campaign","get_dashboard_update","render_dashboard","execute_confirmed_action","import_campaign","save_chat_update","add_dnd_characters"].includes(name);
+  const checksState=["list_campaigns","get_campaign","get_dashboard_update","render_dashboard","execute_confirmed_action","import_campaign","save_chat_update","add_dnd_characters"].includes(name);
   let result;
   try{
-  if(standard&&hostCapabilities.serverTools)result=await rpc("tools/call",{name,arguments:args});
+  if(!viaCompatibility&&standard&&hostCapabilities.serverTools)result=await rpc("tools/call",{name,arguments:args});
   else if(window.openai?.callTool)result=await window.openai.callTool(name,args);
   else throw new Error("Connected MCP tools are unavailable");
+  if(missingMcpResource(result?.detail??(typeof result==="string"?result:"")))throw new Error("MCP Resource not found");
   if(result?.isError)throw Object.assign(new Error(result.structuredContent?.message||result.content?.find(c=>c.type==="text")?.text||"Tool failed"),{code:result.structuredContent?.error});
   if(requestEpoch!==gameEpoch)return result;
   receive(result,checksState);
@@ -1229,18 +1236,47 @@ async function confirmDeletion(){
   }
   finally{deleting=false;$("confirmDelete").textContent="Continue cleanup";persistPreferences();updateSyncStatus()}
 }
+let dashboardUpdateUnavailable=false,dashboardReadViaCompatibility=false;
+async function readSavedDashboard(args){
+  const requestEpoch=gameEpoch;
+  if(!dashboardUpdateUnavailable){
+    try{return await callTool("get_dashboard_update",args)}
+    catch(error){
+      if(!missingMcpResource(error.message))throw error;
+      dashboardUpdateUnavailable=true;
+      if(requestEpoch!==gameEpoch)return;
+    }
+  }
+  // Some ChatGPT panels cannot resolve the app-only tool. Use the same
+  // authenticated reads available in chat, which also open no new card.
+  const name=args.campaign_id?"get_campaign":"list_campaigns";
+  const readArgs=args.campaign_id?{campaign_id:args.campaign_id}:{game_id:args.game_id};
+  try{return await callTool(name,readArgs,dashboardReadViaCompatibility)}
+  catch(error){
+    if(dashboardReadViaCompatibility||!standard||!hostCapabilities.serverTools||!window.openai?.callTool||
+       !missingMcpResource(error.message)||requestEpoch!==gameEpoch)throw error;
+    const result=await callTool(name,readArgs,true);
+    dashboardReadViaCompatibility=true;
+    return result;
+  }
+}
 async function refresh(){
   if(polling||deleting||selectingCampaign||gameSwitching||document.visibilityState==="hidden")return;
   polling=true;
+  const requestEpoch=gameEpoch;
   try{
-    if(state)await callTool("get_dashboard_update",{campaign_id:state.id,game_id:currentGame,known_version:state.version});
+    if(state)await readSavedDashboard({campaign_id:state.id,game_id:currentGame,known_version:state.version});
     else{
-      await callTool("get_dashboard_update",{game_id:currentGame});
-      if(lastSelected&&campaigns.some(c=>c.id===lastSelected))await callTool("get_dashboard_update",{campaign_id:lastSelected,game_id:currentGame});
+      await readSavedDashboard({game_id:currentGame});
+      if(requestEpoch===gameEpoch&&lastSelected&&campaigns.some(c=>c.id===lastSelected))await readSavedDashboard({campaign_id:lastSelected,game_id:currentGame});
     }
     syncFailures=0;
   }catch(error){syncFailures++;throw error}
-  finally{polling=false;nextPollAt=Date.now()+(syncFailures?Math.min(45000,5000*2**Math.min(syncFailures,4)):state?5000:30000)}
+  finally{
+    polling=false;
+    const delay=syncFailures?Math.min(45000,5000*2**Math.min(syncFailures,4)):state?(dashboardUpdateUnavailable?10000:5000):30000;
+    nextPollAt=requestEpoch===gameEpoch?Date.now()+delay:0;
+  }
 }
 window.addEventListener("message",event=>{
   if(event.source!==window.parent)return;
@@ -1272,7 +1308,7 @@ $("refresh").onclick=()=>refresh().catch(error=>notice(error.message));
 $("session").onchange=async()=>{
   const id=$("session").value;if(!id)return;
   const epoch=++gameEpoch;selectingCampaign=true;updateSyncStatus();
-  try{await callTool("get_dashboard_update",{campaign_id:id,game_id:currentGame});persistPreferences()}
+  try{await readSavedDashboard({campaign_id:id,game_id:currentGame});persistPreferences()}
   catch(error){notice(error.message)}
   finally{if(epoch===gameEpoch){selectingCampaign=false;nextPollAt=0;updateSyncStatus()}}
 };

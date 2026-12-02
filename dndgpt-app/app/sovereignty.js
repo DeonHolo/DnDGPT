@@ -56,9 +56,9 @@ async function switchGame(id){
   gameLocked=true;gameEpoch++;selectingCampaign=false;clearTimeout(savingTimer);clearGameSnapshot();activateGame(id);gameSwitching=true;
   publishGameContext();
   try{
-    await callTool("get_dashboard_update",{game_id:id});
+    await readSavedDashboard({game_id:id});
     const previous=gameSelections[id];
-    if(previous&&campaigns.some(c=>c.id===previous))await callTool("get_dashboard_update",{campaign_id:previous,game_id:id});
+    if(previous&&campaigns.some(c=>c.id===previous))await readSavedDashboard({campaign_id:previous,game_id:id});
     notice(campaigns.length?"Showing "+gameNames[id]+" saves.":"No "+gameNames[id]+" campaigns yet. Start one when ready.");
     publishGameContext();
     return true;

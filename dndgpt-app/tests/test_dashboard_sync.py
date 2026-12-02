@@ -65,6 +65,24 @@ def test_neutral_sync_keeps_mode_choice_and_never_selects_a_save(web):
     assert selected["campaigns"][0]["game_id"] == MODES[1]
 
 
+def test_sovereign_save_list_works_before_any_campaign_is_saved(web):
+    args = {"game_id": "sovereign-system"}
+    empty = tool(web, "get_dashboard_update", args)
+    assert not empty.get("isError")
+    assert empty["structuredContent"]["campaigns"] == []
+    assert empty["structuredContent"]["campaign"] is None
+    assert tool(web, "list_campaigns", args)["structuredContent"]["campaigns"] == []
+
+    draft = tool(web, "create_chat_game", {
+        **args, "name": "Disposable opening draft", "action_id": "sync-opening-draft", "disposable": True,
+    })["structuredContent"]["campaign"]
+    unselected = tool(web, "get_dashboard_update", args)
+    assert not unselected.get("isError")
+    assert unselected["structuredContent"]["campaign"] is None
+    assert [row["id"] for row in unselected["structuredContent"]["campaigns"]] == [draft["id"]]
+    assert tool(web, "list_campaigns", args)["structuredContent"]["campaigns"] == unselected["structuredContent"]["campaigns"]
+
+
 def test_unchanged_campaign_still_refreshes_a_pending_review(web, tokens):
     state = web.post("/api/campaigns", json={"name": "Sync approval fixture", "action_id": "sync-sandbox"}).json()["campaign"]
     proposed = tool(web, "propose_action", {"campaign_id": state["id"], "action_id": "sync-review",
