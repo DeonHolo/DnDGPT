@@ -20,7 +20,17 @@ Before the change, a real authenticated local MCP save from the test host, delib
 
 The focused Windows checks passed 30 cases, followed by all seven sync cases after adding the pending-review test. The in-app browser passed all 14 host/sync cases and six mode/layout cases. Rule-reference synchronization and `git diff --check` passed. The generated dashboard modules were rebuilt.
 
-Release results and remaining live-client limitations are recorded below after verification. Local browser transport is a simulated host with real authenticated MCP and disposable SQLite saves; it is not evidence of an Android or native ChatGPT runtime by itself.
+Local browser transport is a simulated host with real authenticated MCP and disposable SQLite saves; it is not evidence of an Android or native ChatGPT runtime by itself.
+
+## Published verification
+
+Implementation `683d816e1456a890ae755e348b1d50b8bee80396` passed all **814 tests**, hosted-runtime import checks, reference synchronization and portable packaging in both the [isolated candidate run](https://github.com/DeonHolo/DnDGPT/actions/runs/46826873690) and [main run](https://github.com/DeonHolo/DnDGPT/actions/runs/46827360065).
+
+At 2026-12-02 06:49:56 UTC, the public service reported 1.4.2 and served the exact tested dashboard: 273,304 bytes, SHA-256 `7ce49e0622bff0866f3677b026957c1a3e9156a7980f91b584c0be39776b3432`. Protected endpoints still rejected anonymous access. The connected native `render_dashboard` tool returned app version 1.4.2 with the neutral mode chooser, without selecting or creating a campaign.
+
+No production campaign was read, created, modified or converted. No ZIP, OAuth changes or new permissions were needed. The live ChatGPT panel was not visually verified: no expanded MCP App was available, and the in-chat browser did not reach ChatGPT's app. Native Android remains unverified. All 20 browser checks used the in-chat browser; future UI checks should use that browser only, per the user's preference.
+
+Already mounted older HTML must be reopened once to receive the new JavaScript. Subsequent turns use in-place synchronization; this is not a request to open a card each turn.
 
 ## Chat/Work research, checked 2026-12-02
 

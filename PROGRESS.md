@@ -2,7 +2,7 @@
 
 ## Persistent dashboard updates — 2026-12-02
 
-Runtime **1.4.2** adds app-only conditional reads so the open panel refreshes its selected save without a new GM response or dashboard card. Covers missing cross-instance notifications, standard/compatibility hosts, network recovery and campaign-selection races. Verification and Chat/Work research: `docs/DASHBOARD_LIVE_SYNC_2026_12_02.md`. Release verification is in progress.
+Published **1.4.2**, implementation `683d816e1456a890ae755e348b1d50b8bee80396`. The mounted panel now reads its selected save independently through an app-only conditional update, without another GM response or dashboard card. Isolated candidate and main CI each passed **814 tests**, hosted imports, synchronized references and packaging. All **20 in-chat browser checks** passed, including separate chat saves without notification, standard/compatibility hosts, narrow layout, connection recovery and campaign-selection races. The public dashboard bytes match the tested source, and connected MCP reports 1.4.2. No production campaign was read or changed. The actual ChatGPT panel and native Android remain visually unverified. Reopen older mounted HTML once to load the new client; later turns refresh in place. Verification and Chat/Work research: `docs/DASHBOARD_LIVE_SYNC_2026_12_02.md`. Use only the in-chat browser for future UI verification, per the user's preference.
 
 ## Dashboard initialization repair — 2026-11-06
 
